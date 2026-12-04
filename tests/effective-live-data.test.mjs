@@ -47,8 +47,10 @@ async function loadCore() {
   }).outputText;
   const compiledModule = { exports: {} };
   const schemaStub = new Proxy({}, { get: () => ({}) });
+  const accumulatingSeries = await import("../lib/accumulating-series.ts");
   const require = (specifier) => {
     if (specifier === "./live-data") return liveData;
+    if (specifier === "./accumulating-series") return accumulatingSeries;
     if (specifier === "drizzle-orm") return { desc: (value) => value, eq: () => ({}), sql: () => ({}) };
     if (specifier === "../db") return { getDb: () => { throw new Error("DB not used in core test"); } };
     if (specifier === "../db/schema") return schemaStub;
@@ -1287,4 +1289,21 @@ test("el ganador de una clave no depende del orden de las filas (sin ciclos)", a
   }
   // Sin la corrección sin corte, manda la fechada más reciente.
   assert.equal(deriveEffectiveLiveDataSnapshot(filas.filter((fila) => fila.eventId !== 117), true).values[key], 7);
+});
+
+test("el valor vigente de la serie semanal une las semanas de todos los reportes activos", async () => {
+  const core = await loadCore();
+  const snapshot = {
+    values: { safetyWeeklySeries: [{ week: "S4", cutoff: "2026-11-28", personnel: 254 }] },
+    points: [{ key: "safetyWeeklySeries", valueJson: "[]" }],
+    latestEvent: null,
+    revision: 144,
+  };
+  const filas = [
+    { key: "safetyWeeklySeries", eventId: 132, historyId: 1, valueJson: JSON.stringify([{ cutoff: "2026-10-24", personnel: 220 }, { cutoff: "2026-10-31", personnel: 230 }]) },
+    { key: "safetyWeeklySeries", eventId: 144, historyId: 2, valueJson: JSON.stringify([{ week: "S4", cutoff: "2026-11-28", personnel: 254 }]) },
+  ];
+  core.applyAccumulatingSeries(snapshot, filas);
+  assert.deepEqual(snapshot.values.safetyWeeklySeries.map((row) => row.cutoff), ["2026-10-24", "2026-10-31", "2026-11-28"]);
+  assert.equal(JSON.parse(snapshot.points[0].valueJson).length, 3);
 });

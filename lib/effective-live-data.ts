@@ -1,5 +1,6 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { ACCUMULATING_SERIES_KEYS, mergeAccumulatingSeries, type SeriesCandidate } from "./accumulating-series";
 import { liveDataEvents, liveDataHistory, uploadedFiles } from "../db/schema";
 import {
   LiveDataMap,
@@ -566,12 +567,47 @@ async function readLatestPublishedEvents() {
   }));
 }
 
+// Todas las publicaciones vigentes (de archivos activos) de las series que
+// acumulan una fila por reporte; ver lib/accumulating-series.ts.
+async function readAccumulatingSeriesRows(): Promise<Array<SeriesCandidate & { key: string }>> {
+  const db = getDb();
+  return db.all<SeriesCandidate & { key: string }>(sql`
+    SELECT h.key AS key, h.value_json AS valueJson, h.event_id AS eventId, h.id AS historyId
+    FROM live_data_history h
+    INNER JOIN live_data_events e ON e.id = h.event_id
+    LEFT JOIN uploaded_files f ON f.id = h.source_file_id
+    WHERE e.status = 'published'
+      AND h.key IN (${sql.join(ACCUMULATING_SERIES_KEYS.map((key) => sql`${key}`), sql`, `)})
+      AND (
+        h.source_file_id = ''
+        OR f.id IS NULL
+        OR (f.deleted_at = '' AND f.superseded_by_file_id = '')
+      )
+  `);
+}
+
+export function applyAccumulatingSeries(
+  snapshot: EffectiveLiveDataSnapshot,
+  seriesRows: Array<SeriesCandidate & { key: string }>,
+) {
+  for (const key of ACCUMULATING_SERIES_KEYS) {
+    if (!(key in snapshot.values)) continue;
+    const merged = mergeAccumulatingSeries(seriesRows.filter((row) => row.key === key));
+    if (!merged) continue;
+    snapshot.values[key] = merged as LiveDataValue;
+    const point = snapshot.points.find((entry) => entry.key === key);
+    if (point) point.valueJson = JSON.stringify(merged);
+  }
+  return snapshot;
+}
+
 export async function readEffectiveLiveData(financeAccess: boolean) {
-  const [rows, events] = await Promise.all([
+  const [rows, events, seriesRows] = await Promise.all([
     readEffectivePublishedRows(),
     readLatestPublishedEvents(),
+    readAccumulatingSeriesRows(),
   ]);
-  const snapshot = deriveEffectiveLiveDataSnapshot(rows, financeAccess);
+  const snapshot = applyAccumulatingSeries(deriveEffectiveLiveDataSnapshot(rows, financeAccess), seriesRows);
   const latestEvent = selectLatestVisiblePublishedEvent(events, financeAccess) ?? snapshot.latestEvent;
   return {
     ...snapshot,
