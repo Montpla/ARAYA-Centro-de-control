@@ -97,6 +97,8 @@ import { publicationKeyConflict } from "../../../lib/live-data-publication-recov
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
 import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
 import { documentProfileAllowsKey, documentProfileFor } from "../../../lib/document-profiles";
+import type { PdfTextItem } from "../../../lib/safety-weekly-report";
+import { readWithFixedPdfReader } from "../../../lib/fixed-pdf-readers";
 import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
@@ -400,6 +402,31 @@ function parseByteRange(value: string | null, size: number) {
   }
   end = Math.min(end, size - 1);
   return { offset: start, length: end - start + 1, start, end };
+}
+
+// Posiciones del texto de un PDF enviadas por el lector fijo
+// (scripts/lector-fijo-pdf.mjs): páginas de [x, y, ancho, alto, texto].
+// Se valida la forma y el tamaño; cualquier otra cosa se ignora.
+function parsePdfTextItems(raw: FormDataEntryValue | null): PdfTextItem[][] | undefined {
+  if (typeof raw !== "string" || !raw || raw.length > 2_000_000) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length > 300) return undefined;
+  let total = 0;
+  for (const page of parsed) {
+    if (!Array.isArray(page)) return undefined;
+    total += page.length;
+    if (total > 40_000) return undefined;
+    for (const item of page) {
+      if (!Array.isArray(item) || item.length !== 5 || typeof item[4] !== "string" || item[4].length > 2_000 ||
+        !item.slice(0, 4).every((value) => typeof value === "number" && Number.isFinite(value))) return undefined;
+    }
+  }
+  return parsed as PdfTextItem[][];
 }
 
 function isSafeLiveValue(value: unknown, depth = 0): boolean {
@@ -1519,7 +1546,20 @@ export async function POST(request: Request) {
     // adelantar una disciplina, nunca retrasarla con una cifra de alcance
     // menor. Ver extractProjectXmlUpdates.
     const currentLiveData = await readEffectiveLiveData(true);
-    const deterministicExtraction = await extractStructuredUpdates(bytes, extension, {
+    // Un tipo de archivo con lector fijo de PDF (lib/fixed-pdf-readers.ts) se
+    // lee con él y no pasa por el lector general ni por la IA.
+    const pdfTextItems = parsePdfTextItems(formData.get("pdfItemsJson"));
+    const lecturaFija = readWithFixedPdfReader({
+      extension,
+      sourceName: candidate.name,
+      sourceCurrency: sourceCurrency === "USD" ? "USD" : "DOP",
+      pdfPages: pdfTextItems,
+      reprocess: reprocessRequested,
+    });
+    // Relectura sin posiciones de texto: se pide al circuito de GitHub que lo
+    // lea con el lector fijo (scripts/lector-fijo-pdf.mjs).
+    if (lecturaFija && !pdfTextItems) triggerUploadVerification(id);
+    const deterministicExtraction: Awaited<ReturnType<typeof extractStructuredUpdates>> = lecturaFija ?? await extractStructuredUpdates(bytes, extension, {
       sourceFileId: id,
       area: classification.area,
       cutoff: effectiveCutoff,
@@ -1546,7 +1586,7 @@ export async function POST(request: Request) {
       confidence: deterministicExtraction.updates.length ? 1 : 0,
       model: "deterministic",
       promptVersion: "structured-file-v1",
-      unmappedCandidates: [],
+      unmappedCandidates: lecturaFija?.sections ?? [],
       agentTrace: [],
       agentIterations: 0,
       inputTokens: 0,
@@ -1589,6 +1629,9 @@ export async function POST(request: Request) {
         aiDocuments = [];
       }
     }
+    // Un lector fijo cubre el documento entero: no se completa con IA, ni
+    // cuando se niega a publicar porque el documento no cuadra consigo mismo.
+    if (lecturaFija) aiDocuments = [];
     const extensionesNarrativas = new Set(["ppt", "pptx", "doc", "docx", "pdf", "jpg", "jpeg", "png"]);
     // Un .xlsx/.csv estructurado puede no coincidir con ninguna plantilla
     // conocida de extractStructuredUpdates (lib/ingestion.ts) y devolver cero

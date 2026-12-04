@@ -598,7 +598,7 @@ async function readSectionPublications(): Promise<SectionPublication[]> {
   const db = getDb();
   return db.all<SectionPublication>(sql`
     SELECT h.key AS key, h.value_json AS valueJson, h.event_id AS eventId, h.id AS historyId,
-      COALESCE(NULLIF(h.cutoff, ''), e.cutoff) AS cutoff
+      COALESCE(NULLIF(h.cutoff, ''), e.cutoff) AS cutoff, h.source_file_id AS sourceFileId
     FROM live_data_history h
     INNER JOIN live_data_events e ON e.id = h.event_id
     LEFT JOIN uploaded_files f ON f.id = h.source_file_id

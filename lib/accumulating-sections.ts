@@ -13,10 +13,13 @@ export type SectionPublication = {
   eventId: number;
   historyId: number;
   cutoff?: string | null;
+  // Archivo que publicó la sección: si se vuelve a leer, su aportación
+  // anterior se sustituye en vez de sumarse dos veces.
+  sourceFileId?: string | null;
 };
 
 type Section = Record<string, unknown> & { title?: unknown; area?: unknown; values?: unknown };
-type Instance = { section: Section; cutoff: string; eventId: number; historyId: number };
+type Instance = { section: Section; cutoff: string; eventId: number; historyId: number; sourceFileId: string };
 
 export const SECTION_KEY = /^discoveredSections(?:\.\d+)?$/;
 const MAX_VALUES = 200;
@@ -53,9 +56,25 @@ function instancesOf(publications: SectionPublication[]) {
       if (!isSection(section)) continue;
       const identity = identityOf(section);
       const list = byIdentity.get(identity) ?? [];
-      list.push({ section, cutoff: String(publication.cutoff ?? "").slice(0, 10), eventId: publication.eventId, historyId: publication.historyId });
+      list.push({ section, cutoff: String(publication.cutoff ?? "").slice(0, 10), eventId: publication.eventId, historyId: publication.historyId, sourceFileId: String(publication.sourceFileId ?? "") });
       byIdentity.set(identity, list);
     }
+  }
+  // De cada archivo cuenta sólo su última lectura de esa sección.
+  for (const [identity, list] of byIdentity) {
+    const latestByFile = new Map<string, Instance>();
+    const anonymous: Instance[] = [];
+    for (const instance of list) {
+      if (!instance.sourceFileId) {
+        anonymous.push(instance);
+        continue;
+      }
+      const current = latestByFile.get(instance.sourceFileId);
+      if (!current || instance.eventId > current.eventId || (instance.eventId === current.eventId && instance.historyId > current.historyId)) {
+        latestByFile.set(instance.sourceFileId, instance);
+      }
+    }
+    byIdentity.set(identity, [...anonymous, ...latestByFile.values()]);
   }
   return byIdentity;
 }

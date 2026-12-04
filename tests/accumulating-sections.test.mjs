@@ -41,3 +41,15 @@ test("tras publicar, lo que trae el archivo debe estar en la sección acumulada"
   assert.equal(accumulatingSectionIssue({ valueJson: JSON.stringify(seccion("ACTOS SEGUROS", ["Orden y limpieza"])) }, vigente), null);
   assert.match(accumulatingSectionIssue({ valueJson: JSON.stringify(seccion("Actos seguros", ["Algo nuevo"])) }, vigente), /no aparecen/);
 });
+
+test("releer un archivo sustituye lo que ese archivo aportó a la sección", () => {
+  const values = { "discoveredSections.3": seccion("Actos seguros", ["Texto del lector fijo"]) };
+  const points = [{ key: "discoveredSections.3", valueJson: "" }];
+  applyAccumulatingSections(values, points, [
+    // Primera lectura (asistida) y relectura (lector fijo) del mismo archivo.
+    { ...publicacion("discoveredSections.3", seccion("ACTOS SEGUROS", ["Texto parecido de la IA"]), 160, "2026-12-05"), sourceFileId: "archivo-1" },
+    { ...publicacion("discoveredSections.3", seccion("Actos seguros", ["Texto del lector fijo"]), 161, "2026-12-05"), sourceFileId: "archivo-1" },
+    { ...publicacion("discoveredSections.3", seccion("Actos seguros", ["De otra semana"]), 150, "2026-11-28"), sourceFileId: "archivo-2" },
+  ]);
+  assert.deepEqual(values["discoveredSections.3"].values.map((v) => v.value), ["Texto del lector fijo", "De otra semana"]);
+});
