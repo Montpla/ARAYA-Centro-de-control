@@ -9,6 +9,32 @@ Zona horaria del usuario: Europe/Madrid
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
 
+## Secciones descubiertas y cubicación de noviembre (04/12/2026, tarde)
+
+- **Secciones con el mismo nombre se acumulan** (decisión del dueño: «añade lo
+  nuevo que haya en ese nuevo archivo en esa misma sección»). El valor vigente
+  de cada sección une todas sus publicaciones de archivos activos
+  (`lib/accumulating-sections.ts`, aplicado en `readEffectiveLiveData`):
+  primero lo más reciente, cada apartado con la fecha de su corte, sin repetir
+  textos. Una sección de una semana anterior ya no se descarta (route y
+  publish-live-data) y la verificación posterior comprueba que lo publicado
+  está en la sección acumulada.
+- **Nombres distintos del mismo bloque** («Tema», «Charlas SST»…) comparten
+  identidad y título fijo (`canonicalSectionTitle` en
+  `lib/ingestion-change-set.ts`): «Charlas de seguridad (SST)», «Actos
+  seguros», «Actos inseguros», «Condiciones inseguras». El panel muestra una
+  sola sección por concepto (`dedupeDiscoveredSections`). Para añadir otro
+  alias, ampliar `RECURRING_SECTION_TITLES`.
+- `ver-seccion-descubierta.yml` combina ahora la raíz y los huecos
+  `discoveredSections.N` (antes sólo veía la raíz y parecía que no se creaban).
+- Estado: 12 huecos; Charlas de seguridad acumula 4 cortes (agosto, 14, 21 y
+  28/11) y Actos seguros 2. PR #309.
+- **Cubicacion_12_Araya_Nov.xlsx** (subida 04/12 15:37, revisión 150):
+  edificios, oficios y urbanismo a 30/11 (urbanismo 37,59 %); su total
+  ponderado (44,99 %) sólo se cita. El avance global sigue en 32,06 % (Excel de
+  la curva de octubre) hasta que llegue el **Excel de la curva de noviembre**.
+- 59/59 documentos resueltos, 0 pendientes, 0 propuestas, 0 discrepancias.
+
 ## Actualización del 04/12/2026 (manda sobre el bloque del 25/11 en lo que toque)
 
 Reportes de Seguridad de noviembre subidos el 04/12: semanas 2 (09–14/11),
