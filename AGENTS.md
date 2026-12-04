@@ -58,6 +58,13 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
   modelo de datos vivos, contrato de cada clave y qué valor gana.
 - `lib/source-precedence.ts` + `.github/claude/reglas-de-prioridad.md` — **reglas de
   prioridad entre fuentes** (decisiones del dueño).
+- `lib/document-profiles.ts` — **ficha de cada tipo de archivo recurrente**: cómo se
+  reconoce y qué datos puede escribir. Un archivo no publica nada fuera de su ficha.
+  Al añadir un lector o un dato nuevo a un tipo con ficha, amplía la ficha y su prueba.
+- `lib/accumulating-series.ts`, `lib/accumulating-sections.ts` — datos que se suman
+  (una fila por semana; secciones del mismo nombre) en vez de sustituirse.
+- `lib/monthly-plan.ts` — Curva S; `applyProvisionalActual` estima el avance del mes
+  con la cubicación mientras no llega el Excel de la curva.
 - `lib/upload-verification.ts`, `lib/panel-coherence.ts`,
   `app/api/files/verification/route.ts` — verificación automática de cada carga.
 - `app/dashboard-client.tsx` — el panel; `app/tv/` — modo TV.
