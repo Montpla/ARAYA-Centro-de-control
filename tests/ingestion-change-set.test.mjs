@@ -70,3 +70,38 @@ test("un reproceso puede descubrir otro concepto sin reutilizar el identificador
   assert.notEqual(changeSet.dynamicSectionSlotId("informe",slots[0]),"descubierto-informe-0");
   assert.equal(changeSet.dynamicSectionSlotId("informe",slots[1]),"descubierto-informe-0");
 });
+
+test("los bloques recurrentes de Seguridad actualizan siempre la misma sección", async () => {
+  const { canonicalSectionTitle, planDynamicSectionSlots, dedupeDiscoveredSections } = await import("../lib/ingestion-change-set.ts");
+  // Caso real del 04/12/2026: «Tema», «Tema» y «Charlas SST» eran la misma sección.
+  assert.equal(canonicalSectionTitle("Tema"), "Charlas de seguridad (SST)");
+  assert.equal(canonicalSectionTitle("Charlas SST"), "Charlas de seguridad (SST)");
+  assert.equal(canonicalSectionTitle("ACTOS SEGUROS"), "Actos seguros");
+  assert.equal(canonicalSectionTitle("Retenciones por Contratista"), "Retenciones por Contratista");
+  const vigentes = {
+    discoveredSections: [
+      { id: "julio-actos", title: "ACTOS SEGUROS", area: "seguridad", detectedAt: "2026-08-22T15:55:44Z" },
+      { id: "julio-tema", title: "Tema", area: "seguridad", detectedAt: "2026-08-22T12:00:00Z" },
+    ],
+    "discoveredSections.3": { id: "nov-actos", title: "ACTOS SEGUROS", area: "seguridad", detectedAt: "2026-12-04T14:25:40Z" },
+    "discoveredSections.11": { id: "nov-charlas", title: "Charlas SST", area: "seguridad", detectedAt: "2026-12-04T14:25:40Z" },
+  };
+  const huecos = planDynamicSectionSlots([
+    { title: "Tema", area: "seguridad" },
+    { title: "Actos seguros", area: "seguridad" },
+  ], vigentes);
+  assert.deepEqual(huecos.map((h) => h.key), ["discoveredSections.11", "discoveredSections.3"]);
+  const visibles = dedupeDiscoveredSections([
+    vigentes.discoveredSections[0], vigentes.discoveredSections[1],
+    vigentes["discoveredSections.3"], vigentes["discoveredSections.11"],
+    { id: "otra", title: "Retenciones por Contratista", area: "finanzas", detectedAt: "2026-11-19" },
+  ]);
+  assert.deepEqual(visibles.map((s) => s.id), ["nov-actos", "nov-charlas", "otra"]);
+});
+
+test("una propuesta de una semana anterior queda superada, no pendiente", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
+  assert.match(route, /status: materialized \? "adaptado" : superseded \? "superado" : "pendiente"/);
+  assert.match(route, /title: canonicalSectionTitle\(candidato\.label\)/);
+});

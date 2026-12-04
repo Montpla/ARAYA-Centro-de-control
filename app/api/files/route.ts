@@ -51,6 +51,7 @@ import {
 import {
   partitionChangedLiveUpdates,
   dynamicSectionSlotId,
+  canonicalSectionTitle,
   planDynamicSectionSlots,
   resolveNormalizedUpdateConfidences,
 } from "../../../lib/ingestion-change-set";
@@ -1875,7 +1876,9 @@ export async function POST(request: Request) {
             value: buildDynamicSectionBlock({
               id: dynamicSectionSlotId(id, slot),
               existingId: slot.existingId,
-              title: candidato.label,
+              // Un bloque recurrente («Tema», «Charlas SST»…) lleva siempre
+              // el mismo título y actualiza la misma sección.
+              title: canonicalSectionTitle(candidato.label),
               description: candidato.description,
               area: candidateArea,
               evidence: candidato.evidence,
@@ -2463,6 +2466,9 @@ export async function POST(request: Request) {
       await db.insert(unmappedFieldCandidates).values(
         extraction.unmappedCandidates.map((candidate, index) => {
           const materialized = materializedDynamicKeys.has(seccionesDescubiertas[index]?.key ?? "");
+          // Una semana anterior no pisa la sección que ya actualizó otra
+          // posterior: no queda pendiente, queda superada.
+          const superseded = !materialized && staleCutoffKeySet.has(seccionesDescubiertas[index]?.key ?? "");
           return {
             id: crypto.randomUUID(),
             fileId: id,
@@ -2472,13 +2478,15 @@ export async function POST(request: Request) {
             suggestedArea: candidate.suggestedArea,
             evidence: candidate.evidence,
             confidence: candidate.confidence,
-            status: materialized ? "adaptado" : "pendiente",
+            status: materialized ? "adaptado" : superseded ? "superado" : "pendiente",
             reviewedByEmail: materialized ? user.email : "",
             reviewedByName: materialized ? user.displayName : "",
             reviewedAt: materialized ? proposalsUpdatedAt : "",
             reviewNote: materialized
               ? "Convertido automáticamente en una sección visual trazable durante la ingesta."
-              : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
+              : superseded
+                ? "Una semana posterior ya actualizó esta sección; el dato se conserva en el original."
+                : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
           };
         }),
       ).catch(() => undefined);
