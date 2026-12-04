@@ -173,6 +173,7 @@ async function loadContractCore() {
         pendingFields: [],
       }],
       discoveredSections: [],
+      safetyWeeklySeries: [],
     },
   };
   const require = (specifier) => {
@@ -191,6 +192,7 @@ async function loadContractCore() {
           "buildings",
           "urbanismAreas",
           "discoveredSections",
+          "safetyWeeklySeries",
         ],
         materializeLiveRoot: liveData.materializeLiveRoot,
       };
@@ -1306,4 +1308,19 @@ test("el valor vigente de la serie semanal une las semanas de todos los reportes
   core.applyAccumulatingSeries(snapshot, filas);
   assert.deepEqual(snapshot.values.safetyWeeklySeries.map((row) => row.cutoff), ["2026-10-24", "2026-10-31", "2026-11-28"]);
   assert.equal(JSON.parse(snapshot.points[0].valueJson).length, 3);
+});
+
+test("la serie semanal de seguridad admite eventsWeek null aunque la vigente sólo tenga números", async () => {
+  const { validateLiveDataContract } = await loadContractCore();
+  const fila = (week, cutoff, eventsWeek) => ({
+    week, startDate: "2026-11-09", endDate: cutoff, cutoff, eventsWeek, eventsCumulative: 0,
+    personnel: 250, hoursWeek: 10, hoursCumulative: 20, observationsWeek: 1, observationsCumulative: 2,
+    meetingsWeek: 1, meetingsCumulative: 2, inspectionsWeek: 1, inspectionsCumulative: 2, openActions: 1,
+  });
+  const vigente = { safetyWeeklySeries: [fila("S4", "2026-11-28", 0)] };
+  const serie = [fila("S2", "2026-11-14", null), fila("S4", "2026-11-28", 0)];
+  const r = validateLiveDataContract("safetyWeeklySeries", JSON.stringify(serie), vigente); assert.equal(r.valid, true, r.reason);
+  assert.equal(validateLiveDataContract("safetyWeeklySeries.1", JSON.stringify(fila("S2", "2026-11-14", null)), vigente).valid, true);
+  assert.equal(validateLiveDataContract("safetyWeeklySeries.0.eventsWeek", "null", vigente).valid, true);
+  assert.equal(validateLiveDataContract("safetyWeeklySeries", JSON.stringify([fila("S2", "2026-11-14", "x")]), vigente).valid, false);
 });
