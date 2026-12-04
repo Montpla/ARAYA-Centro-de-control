@@ -14,42 +14,61 @@ import { DINERO, ocultarImportes } from "./ocultar-importes.mjs";
 
 const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
 const FILTRO = String(process.env.FILTRO || "informe_ejecutivo").toLowerCase().trim();
+// ARCHIVO_LOCAL=ruta.pptx vuelca un archivo del disco (para probar el script).
+const LOCAL = process.env.ARCHIVO_LOCAL ?? "";
 const email = process.env.DEPLOY_VERIFY_EMAIL;
 const pin = process.env.DEPLOY_VERIFY_PIN;
-if (!email || !pin) {
+if (!LOCAL && (!email || !pin)) {
   console.error("✖ Faltan DEPLOY_VERIFY_EMAIL / DEPLOY_VERIFY_PIN en el entorno.");
   process.exit(1);
 }
-const login = await fetch(`${PRODUCTION_URL}/api/auth/login`, {
-  method: "POST",
-  body: new URLSearchParams({ email, pin }),
-  redirect: "manual",
-});
-const session = login.headers.get("set-cookie")?.match(/araya_session=([^;]+)/);
-if (!session) {
-  console.error("✖ El login no devolvió cookie de sesión.");
-  process.exit(1);
+let archivo = { originalName: LOCAL };
+let bytes;
+if (LOCAL) {
+  const { readFile } = await import("node:fs/promises");
+  const contenido = await readFile(LOCAL);
+  bytes = contenido.buffer.slice(contenido.byteOffset, contenido.byteOffset + contenido.byteLength);
+} else {
+  const login = await fetch(`${PRODUCTION_URL}/api/auth/login`, {
+    method: "POST",
+    body: new URLSearchParams({ email, pin }),
+    redirect: "manual",
+  });
+  const session = login.headers.get("set-cookie")?.match(/araya_session=([^;]+)/);
+  if (!session) {
+    console.error("✖ El login no devolvió cookie de sesión.");
+    process.exit(1);
+  }
+  const Cookie = `araya_session=${session[1]}`;
+  const { files = [] } = await (await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } })).json();
+  const candidatos = files
+    .filter((f) => !f.deletedAt && String(f.extension).toLowerCase() === "pptx" && String(f.originalName).toLowerCase().includes(FILTRO))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  console.log(`=== ${candidatos.length} presentación(es) con «${FILTRO}» ===`);
+  for (const f of candidatos) {
+    console.log(`  ${f.createdAt} · ${f.originalName} · ${f.reviewStatus}${f.supersededByFileId ? " · sustituido" : ""} · rev ${f.publicationRevision ?? "—"} · corte ${f.detectedPeriod || "—"}`);
+  }
+  archivo = candidatos.find((f) => !f.supersededByFileId) ?? candidatos[0];
+  if (!archivo) process.exit(0);
+  const descarga = await fetch(`${PRODUCTION_URL}/api/files?download=${encodeURIComponent(archivo.id)}`, { headers: { Cookie } });
+  if (!descarga.ok) {
+    console.error(`✖ La descarga devolvió ${descarga.status}.`);
+    process.exit(1);
+  }
+  bytes = await descarga.arrayBuffer();
 }
-const Cookie = `araya_session=${session[1]}`;
-const { files = [] } = await (await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } })).json();
-const candidatos = files
-  .filter((f) => !f.deletedAt && String(f.extension).toLowerCase() === "pptx" && String(f.originalName).toLowerCase().includes(FILTRO))
-  .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-console.log(`=== ${candidatos.length} presentación(es) con «${FILTRO}» ===`);
-for (const f of candidatos) {
-  console.log(`  ${f.createdAt} · ${f.originalName} · ${f.reviewStatus}${f.supersededByFileId ? " · sustituido" : ""} · rev ${f.publicationRevision ?? "—"} · corte ${f.detectedPeriod || "—"}`);
-}
-const archivo = candidatos.find((f) => !f.supersededByFileId) ?? candidatos[0];
-if (!archivo) process.exit(0);
-
 const { decodeXml, readZipEntries } = await import("../lib/xlsx-reader.ts");
-const { extractPptxShapes, extractPptxTables } = await import("../lib/ooxml-tables.ts");
-const descarga = await fetch(`${PRODUCTION_URL}/api/files?download=${encodeURIComponent(archivo.id)}`, { headers: { Cookie } });
-if (!descarga.ok) {
-  console.error(`✖ La descarga devolvió ${descarga.status}.`);
-  process.exit(1);
-}
-const bytes = await descarga.arrayBuffer();
+// Mismas reglas que lib/ooxml-tables.ts (que Node no puede importar suelto):
+// una forma es <p:sp> con un texto por párrafo; una tabla, <a:tbl>/<a:tr>/<a:tc>.
+const textoPlano = (xml) => decodeXml(xml.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+const extractPptxShapes = (xml) => [...xml.matchAll(/<p:sp>([\s\S]*?)<\/p:sp>/g)]
+  .map((forma) => [...forma[1].matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)].map((parrafo) => textoPlano(parrafo[1])).filter(Boolean))
+  .filter((parrafos) => parrafos.length);
+const extractPptxTables = (xml) => [...xml.matchAll(/<a:tbl>([\s\S]*?)<\/a:tbl>/g)]
+  .map((tabla) => [...tabla[1].matchAll(/<a:tr[\s>]([\s\S]*?)<\/a:tr>/g)]
+    .map((fila) => [...fila[1].matchAll(/<a:tc[\s>]([\s\S]*?)<\/a:tc>/g)].map((celda) => textoPlano(celda[1])))
+    .filter((celdas) => celdas.some(Boolean)))
+  .filter((filas) => filas.length > 1);
 const entradas = await readZipEntries(bytes, (name) => /^ppt\/(slides\/(_rels\/)?slide\d+\.xml(\.rels)?|charts\/chart\d+\.xml)$/.test(name));
 const texto = new Map(entradas.map((entrada) => [entrada.name, new TextDecoder().decode(entrada.data)]));
 const laminas = [...texto.keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
@@ -91,7 +110,12 @@ for (const nombre of laminas) {
     const cabecera = tabla[0] ?? [];
     for (const [f, fila] of tabla.slice(0, 45).entries()) {
       const dineroFila = DINERO.test(fila[0] ?? "");
-      const celdas = fila.map((celda, c) => ocultarImportes(celda, f > 0 && esNumero(celda) && (dineroFila || DINERO.test(cabecera[c] ?? ""))).slice(0, 48));
+      const celdas = fila.map((celda, c) => {
+        const dineroColumna = dineroFila || DINERO.test(cabecera[c] ?? "");
+        // Columna de porcentajes sin el signo en la celda («% Avance» → 42.5).
+        const porcentaje = !dineroColumna && /%|avance|porcentaje/i.test(cabecera[c] ?? "") && esNumero(celda) && Math.abs(Number(celda.replace(",", "."))) <= 100;
+        return (porcentaje && f > 0 ? celda : ocultarImportes(celda, f > 0 && esNumero(celda) && dineroColumna)).slice(0, 48);
+      });
       console.log(`      ${String(f).padStart(2)}| ${celdas.join(" | ")}`);
     }
   }
