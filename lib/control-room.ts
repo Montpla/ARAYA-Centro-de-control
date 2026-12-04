@@ -206,6 +206,8 @@ export function buildControlRoomBaseline(
       curvePlanAtCutoff: lastActual ? currentPlannedProgress(lastActual) : null,
       curveOperativePlanAtCutoff: lastActual?.planned ?? null,
       curveActualAtCutoff: lastActual?.actual ?? null,
+      // true si ese ejecutado es la estimación provisional con la cubicación.
+      curveActualProvisional: lastActual?.actualProvisional === true,
       curveCutoffLabel: lastActual?.month ?? "",
       baselineFinish: currentProject.baselineFinish,
       forecastFinish: currentProject.forecastFinish,

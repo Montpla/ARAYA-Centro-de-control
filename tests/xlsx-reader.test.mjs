@@ -230,6 +230,10 @@ test("la carátula de cubicación actualiza edificios y urbanismo, pero no la Cu
   assert.ok(!porClave.has("projectSnapshot.overallProgress"));
   assert.ok(!resultado.updates.some((update) => /^monthlyPlan\.\d+\.actual$/.test(update.key)));
   assert.match(resultado.summary, /Total ponderado de la cubicación: 14 %/);
+  // El total se guarda en su mes (julio 2026 = índice 13) sólo como
+  // referencia para el avance provisional.
+  assert.equal(porClave.get("monthlyPlan.13.cubicacionProgress").value, 14);
+  assert.equal(porClave.get("monthlyPlan.13.cubicacionProgress").area, "obra");
   assert.deepEqual([...resultado.expectedBuildingCodes].sort(), ["TH-76", "TH-77"]);
 });
 

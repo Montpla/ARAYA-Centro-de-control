@@ -2,6 +2,13 @@ export type MonthlyActualPoint = {
   actual: number | null;
 };
 
+export type ProvisionalCurvePoint = MonthlyActualPoint & {
+  // Total ponderado de la cubicación de ese mes (sólo referencia).
+  cubicacionProgress?: number | null;
+  // true cuando «actual» es una estimación y no el dato del Excel de la curva.
+  actualProvisional?: boolean;
+};
+
 export type MonthlyCurvePoint = MonthlyActualPoint & {
   planned: number;
 };
@@ -107,4 +114,49 @@ export function clearTrailingMonthlyActualPlaceholders<T extends MonthlyActualPo
     cleared += 1;
   }
   return cleared;
+}
+
+/**
+ * Avance provisional mientras no llega el Excel de la curva de un mes.
+ *
+ * Norma del dueño (04/12/2026): si la cubicación de un mes ya muestra avance
+ * en los edificios, el avance global y la Curva S también deben avanzar. El
+ * ejecutado oficial lo fija el Excel de la curva; hasta que llegue, el mes se
+ * estima sumando al último ejecutado oficial lo que subió la cubicación entre
+ * los dos meses (octubre 32,06 % + (44,99 − 38,01) = 39,04 % en noviembre).
+ * No se usa el total de la cubicación tal cual porque mide importe
+ * certificado y va varios puntos por encima de la curva.
+ *
+ * La estimación se marca con actualProvisional y desaparece sola en cuanto se
+ * publica el ejecutado de ese mes. Muta la lista, como las demás funciones.
+ */
+export function applyProvisionalActual<T extends ProvisionalCurvePoint>(points: T[]): number {
+  let lastActualIndex = -1;
+  for (let index = 0; index < points.length; index += 1) {
+    if (points[index].actual !== null) lastActualIndex = index;
+  }
+  if (lastActualIndex < 0) return 0;
+  const baseActual = points[lastActualIndex].actual;
+  const baseCubicacion = points[lastActualIndex].cubicacionProgress;
+  if (!finitePercent(baseActual) || !finitePercent(baseCubicacion)) return 0;
+  let applied = 0;
+  let previousCubicacion = baseCubicacion;
+  for (let index = lastActualIndex + 1; index < points.length; index += 1) {
+    const cubicacion = points[index].cubicacionProgress;
+    // Sin cubicación de ese mes, o con una que retrocede, no se estima más.
+    if (!finitePercent(cubicacion) || cubicacion < previousCubicacion) break;
+    const estimate = Math.min(100, Math.round((baseActual + cubicacion - baseCubicacion) * 100) / 100);
+    points[index] = { ...points[index], actual: estimate, actualProvisional: true };
+    previousCubicacion = cubicacion;
+    applied += 1;
+  }
+  return applied;
+}
+
+/** ¿El último ejecutado de la curva es una estimación provisional? */
+export function latestActualIsProvisional(points: ProvisionalCurvePoint[]): boolean {
+  for (let index = points.length - 1; index >= 0; index -= 1) {
+    if (points[index].actual !== null) return points[index].actualProvisional === true;
+  }
+  return false;
 }

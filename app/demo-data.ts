@@ -307,7 +307,10 @@ export const monthlyPlan = planCurveMonths.map((month, indice) => ({
   // haría que el contrato exigiera null para siempre (ver
   // OPTIONAL_OBJECT_FIELDS en lib/live-data-contract.ts).
 }) as { month: string; planned: number; actual: number | null; reprogrammed?: number | null;
-  reprogrammedBuildingsProgress?: number; reprogrammedUrbanismProgress?: number; originalDocumentProgress?: number });
+  reprogrammedBuildingsProgress?: number; reprogrammedUrbanismProgress?: number; originalDocumentProgress?: number;
+  // Total ponderado de la cubicación del mes y marca de ejecutado estimado
+  // (ver applyProvisionalActual en lib/monthly-plan.ts).
+  cubicacionProgress?: number; actualProvisional?: boolean });
 
 export const workPackages: WorkPackage[] = [
   { name: "Infraestructura", progress: 55, finish: "07/10/2026", baselineFinish: "10/08/2026", deviationDays: 58, critical: false },
