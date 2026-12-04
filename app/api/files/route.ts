@@ -94,6 +94,7 @@ import { assertLiveDataContracts, getContractRootsSnapshot, selectContractSafeUp
 import { normalizeLiveDataUpdates, publishLiveDataUpdates } from "../../../lib/publish-live-data";
 import { publicationKeyConflict } from "../../../lib/live-data-publication-recovery";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
+import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
 import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
@@ -2231,6 +2232,9 @@ export async function POST(request: Request) {
     );
     const staleCutoffKeys = normalizedUpdates
       .filter((update) => {
+        // Una serie que acumula una fila por reporte admite semanas anteriores:
+        // el valor vigente las une por corte (lib/accumulating-series.ts).
+        if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
         const published = publishedCutoffs.get(update.key);
         return published !== undefined && isCutoffOlder(update.cutoff, published);
       })

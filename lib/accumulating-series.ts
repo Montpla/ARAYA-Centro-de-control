@@ -14,6 +14,8 @@ export type SeriesCandidate = {
   valueJson: string;
   eventId: number;
   historyId: number;
+  // Corte del reporte que publicó la serie: su propia semana.
+  cutoff?: string | null;
 };
 
 type Row = Record<string, unknown>;
@@ -23,9 +25,13 @@ function rowCutoff(row: Row) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
 }
 
+// Para una semana manda la fila del reporte de esa misma semana (es su dato
+// original); si no la hay, la copia publicada más tarde. Así un reporte que
+// arrastra una copia de otra semana no pisa el dato propio de esa semana.
 export function mergeAccumulatingSeries(candidates: SeriesCandidate[]): Row[] | undefined {
   const ordered = [...candidates].sort((a, b) => a.eventId - b.eventId || a.historyId - b.historyId);
   const byCutoff = new Map<string, Row>();
+  const ownWeek = new Set<string>();
   let any = false;
   for (const candidate of ordered) {
     let parsed: unknown;
@@ -40,7 +46,11 @@ export function mergeAccumulatingSeries(candidates: SeriesCandidate[]): Row[] | 
       if (!row || typeof row !== "object" || Array.isArray(row)) continue;
       const cutoff = rowCutoff(row as Row);
       if (!cutoff) continue;
-      // Publicada después ⇒ sustituye a la anterior de la misma semana.
+      const own = String(candidate.cutoff ?? "").slice(0, 10) === cutoff;
+      // Una copia no pisa la fila original de su semana; dentro de cada tipo
+      // manda la publicada después.
+      if (ownWeek.has(cutoff) && !own) continue;
+      if (own) ownWeek.add(cutoff);
       byCutoff.set(cutoff, row as Row);
     }
   }
