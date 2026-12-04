@@ -49,7 +49,9 @@ async function loadCore() {
   const schemaStub = new Proxy({}, { get: () => ({}) });
   const accumulatingSeries = await import("../lib/accumulating-series.ts");
   const narrativeScope = await import("../lib/narrative-update-scope.ts");
+  const accumulatingSections = await import("../lib/accumulating-sections.ts");
   const require = (specifier) => {
+    if (specifier === "./accumulating-sections") return accumulatingSections;
     if (specifier === "./live-data") return liveData;
     if (specifier === "./accumulating-series") return accumulatingSeries;
     if (specifier === "./narrative-update-scope") return narrativeScope;

@@ -399,6 +399,7 @@ export async function publishLiveDataUpdates(input: {
     // La serie semanal acumula una fila por reporte: una semana anterior
     // también entra (lib/accumulating-series.ts).
     if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
+    if (/^discoveredSections\.\d+$/.test(update.key)) return false;
     const existing = pointSnapshots.get(update.key);
     return existing ? isCutoffOlder(update.cutoff, existing.cutoff) : false;
   });

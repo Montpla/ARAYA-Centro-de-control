@@ -2238,6 +2238,9 @@ export async function POST(request: Request) {
         // Una serie que acumula una fila por reporte admite semanas anteriores:
         // el valor vigente las une por corte (lib/accumulating-series.ts).
         if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
+        // Una sección con el mismo nombre acumula lo que trae cada archivo,
+        // también de una semana anterior (lib/accumulating-sections.ts).
+        if (/^discoveredSections\.\d+$/.test(update.key)) return false;
         const published = publishedCutoffs.get(update.key);
         return published !== undefined && isCutoffOlder(update.cutoff, published);
       })
