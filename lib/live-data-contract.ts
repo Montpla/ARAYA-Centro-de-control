@@ -208,9 +208,9 @@ function expectedAtPath(rootName: string, root: unknown, segments: string[]) {
         earlierGap
       )) return null;
       arrayElement = { items: currentArray, index, append };
-      current = append
+      current = withAlwaysNullableFields(append
         ? currentArray.find((item) => item != null) ?? fallbackArrayItem(fullNormalizedPath.join("."))
-        : rowTemplateWithNullableSiblings(currentArray, index);
+        : rowTemplateWithNullableSiblings(currentArray, index), fullNormalizedPath.join("."));
       if (current === undefined) return null;
       normalizedSegments.push("*");
       fullNormalizedPath.push("*");
@@ -244,6 +244,27 @@ function expectedAtPath(rootName: string, root: unknown, segments: string[]) {
 // real extracted data.
 class NullableTemplate {
   constructor(public readonly example: unknown) {}
+}
+
+// Campos que pueden ser null aunque todas las filas ya publicadas lleven un
+// número. eventsWeek es null cuando el reporte sólo imprime el acumulado de
+// accidentes; si la serie vigente sólo tiene semanas con número (p. ej. sólo
+// la S4), la plantilla deducida lo exigiría numérico y rechazaba la serie
+// entera de cualquier otro reporte semanal.
+const ALWAYS_NULLABLE_ROW_FIELDS: Record<string, string[]> = {
+  safetyWeeklySeries: ["eventsWeek"],
+};
+
+function withAlwaysNullableFields(template: unknown, arrayPath: string): unknown {
+  const fields = ALWAYS_NULLABLE_ROW_FIELDS[arrayPath];
+  if (!fields || !isRecord(template)) return template;
+  const result: Record<string, unknown> = { ...template };
+  for (const field of fields) {
+    const value = result[field];
+    if (value === undefined || value === null || value instanceof NullableTemplate) continue;
+    result[field] = new NullableTemplate(value);
+  }
+  return result;
 }
 
 function mergedArrayTemplate(expected: unknown[]): unknown {
@@ -315,9 +336,12 @@ function matchesContract(
     if (!Array.isArray(actual) || actual.length > MAX_ARRAY_ITEMS) return false;
     const emptyTemplate = EMPTY_ARRAY_ITEM_TEMPLATES[path.join(".")];
     if (expected.length === 0 && emptyTemplate === undefined) return actual.length === 0;
-    const template = expected.length === 0
-      ? emptyTemplate
-      : mergedArrayTemplate(expected) ?? expected[0];
+    const template = withAlwaysNullableFields(
+      expected.length === 0
+        ? emptyTemplate
+        : mergedArrayTemplate(expected) ?? expected[0],
+      path.join("."),
+    );
     return actual.every((item) => matchesContract(
       template,
       item,

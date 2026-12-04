@@ -37,3 +37,10 @@ test("un derivado leído entero cierra su original aunque no publique datos", as
   assert.match(ruta, /replacement\.publicationRevision === null && !readDerivative/);
   assert.match(script, /derivado\?\.processingStage === "sincronizado"/);
 });
+
+test("cada compresión barre los PDF grandes que se quedaron sin ejecución", async () => {
+  // Tres PDF grandes subidos seguidos: GitHub cancela la ejecución en espera
+  // intermedia y la Semana 3 de Seguridad se quedó sin comprimir (04/12/2026).
+  const workflow = await readFile(new URL("../.github/workflows/comprimir-pdf.yml", import.meta.url), "utf8");
+  assert.match(workflow, /Barrer otros PDF grandes pendientes[\s\S]*FILE_ID: ""[\s\S]*node scripts\/comprimir-pdf\.mjs/);
+});
