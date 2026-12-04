@@ -55,6 +55,14 @@ for (const archivo of candidatos.slice(0, 2)) {
     for (let numero = 1; numero <= documento.numPages && impresas < MAX_LINEAS; numero += 1) {
       const pagina = await documento.getPage(numero);
       const contenido = await pagina.getTextContent();
+      if (process.env.ELEMENTOS === "1") {
+        // Posición exacta de cada trozo de texto: x, y, ancho, alto, texto.
+        const elementos = contenido.items.filter((item) => "str" in item && item.str.trim())
+          .map((item) => [Math.round(item.transform[4] * 10) / 10, Math.round(item.transform[5] * 10) / 10,
+            Math.round(item.width * 10) / 10, Math.round(item.height * 10) / 10, item.str]);
+        console.log(`ELEMENTOS|${archivo.id}|${numero}|${JSON.stringify(elementos)}`);
+        continue;
+      }
       const porLinea = new Map();
       for (const item of contenido.items) {
         if (!("str" in item) || !item.str.trim()) continue;
