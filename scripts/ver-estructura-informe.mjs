@@ -77,17 +77,23 @@ console.log(`\n=== ${archivo.originalName} · ${laminas.length} láminas · ${(b
 
 const esNumero = (valor) => /^[\s\-+]*[\d.,]+\s*%?\s*$/.test(valor) && /\d/.test(valor);
 
-function volcarGrafico(xml) {
+// Un gráfico sólo enseña sus valores si TODO apunta a porcentajes: ni su
+// título, ni ninguna de sus series, ni el título y subtítulo de la lámina
+// hablan de dinero, y alguno de ellos dice «%». Una serie «Real» de un gráfico
+// de flujo en millones no lleva la palabra dinero en su nombre.
+function volcarGrafico(xml, contextoLamina = "") {
   const titulo = [...(xml.match(/<c:title>([\s\S]*?)<\/c:title>/)?.[1] ?? "").matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => decodeXml(m[1])).join(" ");
   const tipo = xml.match(/<c:(bar|line|pie|doughnut|area|scatter)Chart>/)?.[1] ?? "?";
   console.log(`   [gráfico ${tipo}] ${ocultarImportes(titulo) || "(sin título)"}`);
-  const dineroGrafico = DINERO.test(titulo);
+  const nombres = [...xml.matchAll(/<c:ser>([\s\S]*?)<\/c:ser>/g)].map(([, serie]) => decodeXml(serie.match(/<c:tx>[\s\S]*?<c:v>([^<]*)<\/c:v>/)?.[1] ?? ""));
+  const contexto = [titulo, contextoLamina, ...nombres].join(" · ");
+  const soloPorcentajes = !DINERO.test(contexto) && /%/.test(contexto);
   for (const [, serie] of xml.matchAll(/<c:ser>([\s\S]*?)<\/c:ser>/g)) {
     const nombre = decodeXml(serie.match(/<c:tx>[\s\S]*?<c:v>([^<]*)<\/c:v>/)?.[1] ?? "");
     const puntos = (bloque) => [...bloque.matchAll(/<c:pt idx="(\d+)">\s*<c:v>([^<]*)<\/c:v>/g)].map((m) => decodeXml(m[2]));
     const categorias = puntos(serie.match(/<c:cat>([\s\S]*?)<\/c:cat>/)?.[1] ?? "");
     const valores = puntos(serie.match(/<c:val>([\s\S]*?)<\/c:val>/)?.[1] ?? "").map(Number);
-    const porcentajes = !dineroGrafico && !DINERO.test(nombre) && valores.length > 0 && valores.every((v) => Number.isFinite(v) && v >= 0 && v <= 100);
+    const porcentajes = soloPorcentajes && valores.length > 0 && valores.every((v) => Number.isFinite(v) && v >= 0 && v <= 100);
     console.log(`      serie «${ocultarImportes(nombre)}» · ${valores.length} puntos · categorías: ${categorias.slice(0, 30).map((c) => ocultarImportes(c)).join(", ")}`);
     console.log(`         valores: ${porcentajes ? valores.map((v) => Math.round(v * 10000) / 10000).join(", ") : `# × ${valores.length} (ocultos)`}`);
   }
@@ -122,7 +128,7 @@ for (const nombre of laminas) {
   const relaciones = texto.get(`ppt/slides/_rels/slide${numero}.xml.rels`) ?? "";
   for (const [, destino] of relaciones.matchAll(/Target="\.\.\/charts\/(chart\d+\.xml)"/g)) {
     const grafico = texto.get(`ppt/charts/${destino}`);
-    if (grafico) volcarGrafico(grafico);
+    if (grafico) volcarGrafico(grafico, formas.slice(0, 2).flat().join(" · "));
   }
 }
 
