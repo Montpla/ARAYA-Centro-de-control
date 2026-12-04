@@ -38,3 +38,12 @@ test("una copia de otra semana no pisa la fila original de esa semana", () => {
   ]);
   assert.deepEqual(serie.map((row) => [row.cutoff, row.personnel]), [["2026-11-21", 250], ["2026-11-28", 254]]);
 });
+
+test("tras publicar, basta con que la semana del reporte esté en la serie vigente", async () => {
+  const { accumulatingSeriesIssue } = await import("../lib/accumulating-series.ts");
+  const vigente = [fila("2026-11-14", 248), fila("2026-11-21", 250), fila("2026-11-28", 254)];
+  const publicada = JSON.stringify([fila("2026-11-14", 248), fila("2026-11-28", 999)]);
+  assert.equal(accumulatingSeriesIssue({ valueJson: publicada, cutoff: "2026-11-14" }, vigente), null);
+  assert.match(accumulatingSeriesIssue({ valueJson: JSON.stringify([fila("2026-11-14", 1)]), cutoff: "2026-11-14" }, vigente), /no coincide/);
+  assert.match(accumulatingSeriesIssue({ valueJson: JSON.stringify([fila("2026-11-07", 1)]), cutoff: "2026-11-07" }, vigente), /no aparece/);
+});

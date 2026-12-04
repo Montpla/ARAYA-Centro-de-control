@@ -33,3 +33,15 @@ test("el corte de la obra no lo fija un reporte de Seguridad", async () => {
   assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "planificacion", "Informe_Ejecutivo_ARAYA_Noviembre.pptx"), true);
   assert.equal(projectCutoffSourceAllowed("safetyMetrics", "seguridad", "Reporte Semanal.pdf"), true);
 });
+
+test("cada fila de la serie semanal toma la forma exacta del contrato", async () => {
+  const { normalizeSafetyWeeklyRow, prepareNarrativeUpdate: prepare } = await import("../lib/narrative-update-scope.ts");
+  const fila = normalizeSafetyWeeklyRow({ week: "S3", startDate: "2026-11-16", endDate: "2026-11-21", cutoff: "2026-11-21", personnel: "250", hoursWeek: "13,800", observationsWeek: 9, notas: "extra" });
+  assert.equal(fila.personnel, 250);
+  assert.equal(fila.hoursWeek, 13800);
+  assert.equal(fila.eventsWeek, null);
+  assert.equal(fila.openActions, null);
+  assert.ok(!("notas" in fila));
+  const update = prepare({ key: "safetyWeeklySeries", value: [{ cutoff: "2026-11-21", hoursWeek: "13.800" }], area: "seguridad", cutoff: "2026-11-21", sourceCurrency: "DOP", sourceName: "x" });
+  assert.equal(update.value[0].hoursWeek, 13800);
+});

@@ -251,8 +251,15 @@ class NullableTemplate {
 // accidentes; si la serie vigente sólo tiene semanas con número (p. ej. sólo
 // la S4), la plantilla deducida lo exigiría numérico y rechazaba la serie
 // entera de cualquier otro reporte semanal.
+// Un reporte semanal puede no traer alguna cifra: vacío (null) es «no consta»,
+// nunca un cero inventado. Ver normalizeSafetyWeeklyRow en
+// lib/narrative-update-scope.ts.
 const ALWAYS_NULLABLE_ROW_FIELDS: Record<string, string[]> = {
-  safetyWeeklySeries: ["eventsWeek"],
+  safetyWeeklySeries: [
+    "eventsWeek", "eventsCumulative", "personnel", "hoursWeek", "hoursCumulative",
+    "observationsWeek", "observationsCumulative", "meetingsWeek", "meetingsCumulative",
+    "inspectionsWeek", "inspectionsCumulative", "openActions",
+  ],
 };
 
 function withAlwaysNullableFields(template: unknown, arrayPath: string): unknown {

@@ -57,3 +57,40 @@ export function mergeAccumulatingSeries(candidates: SeriesCandidate[]): Row[] | 
   if (!any) return undefined;
   return [...byCutoff.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
 }
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value as Row).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Row)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Comprobación tras publicar una serie acumulativa: la fila de la semana del
+ * reporte (o, si no la identifica, todas sus filas) debe estar en la serie
+ * vigente. Devuelve el problema o null.
+ */
+export function accumulatingSeriesIssue(
+  update: { valueJson: string; cutoff?: string | null },
+  current: unknown,
+): string | null {
+  let published: unknown;
+  try {
+    published = JSON.parse(update.valueJson);
+  } catch {
+    return "el valor publicado no es JSON.";
+  }
+  if (!Array.isArray(published)) return "el valor publicado no es una serie.";
+  if (!Array.isArray(current)) return "la serie vigente no está disponible.";
+  const own = String(update.cutoff ?? "").slice(0, 10);
+  const rows = published.filter((row): row is Row => Boolean(row) && typeof row === "object" && !Array.isArray(row) && Boolean(rowCutoff(row as Row)));
+  const checked = rows.some((row) => rowCutoff(row) === own) ? rows.filter((row) => rowCutoff(row) === own) : rows;
+  const byCutoff = new Map(current.filter((row): row is Row => Boolean(row) && typeof row === "object").map((row) => [rowCutoff(row), row]));
+  for (const row of checked) {
+    const visible = byCutoff.get(rowCutoff(row));
+    if (!visible) return `la semana ${rowCutoff(row)} no aparece en la serie vigente.`;
+    if (rowCutoff(row) === own && stable(visible) !== stable(row)) return `la semana ${own} no coincide con la publicada.`;
+  }
+  return null;
+}

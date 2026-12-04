@@ -1,9 +1,47 @@
 import type { LiveDataUpdate } from "./live-data";
 
+const SAFETY_WEEKLY_TEXT_FIELDS = ["week", "startDate", "endDate", "cutoff"] as const;
+const SAFETY_WEEKLY_NUMBER_FIELDS = [
+  "eventsWeek", "eventsCumulative", "personnel", "hoursWeek", "hoursCumulative",
+  "observationsWeek", "observationsCumulative", "meetingsWeek", "meetingsCumulative",
+  "inspectionsWeek", "inspectionsCumulative", "openActions",
+] as const;
+
+function weeklyNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || !value.trim()) return null;
+  // «13,800» (oficina de República Dominicana) o «13.800» (España): miles.
+  const text = value.trim().replace(/\s/g, "");
+  const thousands = /^\d{1,3}(?:[.,]\d{3})+$/.test(text) ? text.replace(/[.,]/g, "") : text.replace(",", ".");
+  const parsed = Number(thousands);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Fila de la serie semanal de Seguridad con la forma exacta del contrato:
+ * sólo sus campos, cifras como número y «no consta» como null. La lectura
+ * asistida devolvía a veces campos extra o cifras en texto y la fila entera se
+ * descartaba por «no encaja en el contrato» (semana 16–21/11/2026).
+ */
+export function normalizeSafetyWeeklyRow(row: unknown): unknown {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+  const source = row as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  for (const field of SAFETY_WEEKLY_TEXT_FIELDS) result[field] = String(source[field] ?? "").trim();
+  for (const field of SAFETY_WEEKLY_NUMBER_FIELDS) result[field] = weeklyNumber(source[field]);
+  return result;
+}
+
 /** El área del dato sigue su esquema aunque el informe agrupe varios ámbitos. */
 export function prepareNarrativeUpdate(update: LiveDataUpdate): LiveDataUpdate {
+  const weekly = update.key === "safetyWeeklySeries" && Array.isArray(update.value)
+    ? { value: update.value.map(normalizeSafetyWeeklyRow) as LiveDataUpdate["value"] }
+    : /^safetyWeeklySeries\.\d+$/.test(update.key)
+      ? { value: normalizeSafetyWeeklyRow(update.value) as LiveDataUpdate["value"] }
+      : {};
   return {
     ...update,
+    ...weekly,
     key: update.key === "projectSnapshot.cutoff" ? "projectSnapshot.declaredCutoff" : update.key,
     ...(/^projectSnapshot\.(?:declaredCutoff|cutoff)$/.test(update.key) && /^\d{4}-\d{2}-\d{2}$/.test(update.cutoff ?? "") ? { value: update.cutoff! } : {}),
     ...(/^safety(?:Metrics|Findings|FindingTracking|WeeklySeries)(?:\.|$)/.test(update.key) ? { area: "seguridad" } : {}),
