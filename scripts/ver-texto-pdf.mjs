@@ -45,10 +45,39 @@ for (const archivo of candidatos.slice(0, 2)) {
     continue;
   }
   const bytes = await respuesta.arrayBuffer();
+  // Mismo documento con pdf.js: líneas reconstruidas por página y posición.
+  try {
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const tarea = getDocument({ data: new Uint8Array(bytes.slice(0)), useSystemFonts: true, verbosity: 0 });
+    const documento = await tarea.promise;
+    console.log(`\n=== [pdf.js] ${archivo.originalName} · ${documento.numPages} páginas ===`);
+    let impresas = 0;
+    for (let numero = 1; numero <= documento.numPages && impresas < MAX_LINEAS; numero += 1) {
+      const pagina = await documento.getPage(numero);
+      const contenido = await pagina.getTextContent();
+      const porLinea = new Map();
+      for (const item of contenido.items) {
+        if (!("str" in item) || !item.str.trim()) continue;
+        const y = Math.round(item.transform[5] / 3) * 3;
+        if (!porLinea.has(y)) porLinea.set(y, []);
+        porLinea.get(y).push({ x: item.transform[4], texto: item.str });
+      }
+      const lineasPagina = [...porLinea.entries()].sort((a, b) => b[0] - a[0])
+        .map(([, trozos]) => trozos.sort((a, b) => a.x - b.x).map((t) => t.texto).join(" ").replace(/\s+/g, " ").trim());
+      console.log(`--- página ${numero} (${lineasPagina.length} líneas) ---`);
+      for (const linea of lineasPagina.slice(0, 70)) {
+        console.log(`   ${linea.replace(/\d{7,}/g, "#").slice(0, 200)}`);
+        impresas += 1;
+      }
+    }
+    await tarea.destroy();
+  } catch (error) {
+    console.log(`✖ pdf.js no pudo leerlo: ${String(error?.message ?? error).slice(0, 200)}`);
+  }
   const lectura = await readPdfText(bytes);
   const lineas = lectura.text.split(/\r?\n/).map((linea) => linea.replace(/\s+/g, " ").trim()).filter(Boolean);
   console.log(`\n=== ${archivo.originalName} (${archivo.id}) · ${(bytes.byteLength / 1048576).toFixed(1)} MB · escaneado: ${lectura.scanned} · ${lineas.length} líneas ===`);
-  for (const [indice, linea] of lineas.slice(0, MAX_LINEAS).entries()) {
+  for (const [indice, linea] of lineas.slice(0, 12).entries()) {
     console.log(`${String(indice + 1).padStart(4)}| ${linea.replace(/\d{7,}/g, "#").slice(0, 220)}`);
   }
 }
