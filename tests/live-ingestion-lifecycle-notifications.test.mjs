@@ -848,3 +848,9 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
   assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"seguridad"}'}),true);
   assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"finanzas"}'}),false);
 });
+
+test("la serie semanal de Seguridad admite semanas anteriores al corte vigente", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
+  assert.match(route, /if \(\(ACCUMULATING_SERIES_KEYS as readonly string\[\]\)\.includes\(update\.key\)\) return false;/);
+});
