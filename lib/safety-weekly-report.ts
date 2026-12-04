@@ -200,7 +200,7 @@ function paragraphs(lines: string[]) {
 }
 
 function isoDate(day: string, month: string, year: string) {
-  return `${year}-${month}-${day}`;
+  return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
 }
 
 function shiftDays(iso: string, days: number) {
@@ -235,14 +235,15 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
     return { ok: false, reason: "no es un reporte semanal de indicadores de Seguridad" };
   }
 
-  const period = whole.match(/(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})\s+al\s+(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})/);
+  // Los reportes antiguos escriben el día sin cero («6/07/2026 al 11/07/2026»).
+  const period = whole.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})\s+al\s+(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})/);
   if (!period) return { ok: false, reason: "no se encuentra el periodo «dd/mm/aaaa al dd/mm/aaaa»" };
   const startDate = isoDate(period[1], period[2], period[3]);
   const endDate = isoDate(period[4], period[5], period[6]);
   if (endDate < startDate) return { ok: false, reason: `el periodo termina (${endDate}) antes de empezar (${startDate})` };
   const named = fileName.match(/(\d{1,2})-(\d{2})-(\d{4})\s+al\s+(\d{1,2})-(\d{2})-(\d{4})/);
   if (named) {
-    const namedEnd = isoDate(named[4].padStart(2, "0"), named[5], named[6]);
+    const namedEnd = isoDate(named[4], named[5], named[6]);
     if (namedEnd !== endDate) {
       return { ok: false, reason: `el nombre del archivo dice que la semana termina el ${namedEnd} y el documento, el ${endDate}` };
     }
@@ -253,7 +254,7 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
 
   const events = findRow(pages, /^total de eventos registrables/);
   const hours = findRow(pages, /^trabajadas del/);
-  const personnel = findRow(pages, /^total de empleados/);
+  const personnel = findRow(pages, /^total,? de empleados/);
   const activitiesPage = pages.findIndex((page, index) =>
     /actividades relevantes/i.test(texts[index]) && page.some((item) => /^S1$/i.test(item[4].trim())));
   const fromActivities = Math.max(0, activitiesPage);
@@ -266,6 +267,7 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
   if (missing.length) return { ok: false, reason: `no se encuentran las filas: ${missing.join(", ")}` };
 
   // Autocomprobación: el documento tiene que cuadrar consigo mismo.
+  const warnings: string[] = [];
   const checks: Array<[string, RowValues]> = [
     ["horas trabajadas", hours!.values!],
     ["inspecciones", inspections!.values!],
@@ -279,8 +281,16 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
     }
     if (values.total !== null) {
       const sum = values.weeks.reduce<number>((total, value) => total + (value ?? 0), 0);
-      if (Math.abs(sum - values.total) > 0.5) {
+      const gap = Math.abs(sum - values.total);
+      // Una lectura equivocada (una cifra que falta o dos pegadas) descuadra
+      // al menos una semana entera. Un desliz de la oficina al sumar (49 + 57
+      // con total 105) es de un 1 % como mucho: se publican las semanas tal
+      // como vienen y se avisa.
+      if (gap > Math.max(0.5, Math.abs(values.total) * 0.01)) {
         return { ok: false, reason: `«${label}» suma ${sum} por semanas y el propio reporte dice ${values.total} en total` };
+      }
+      if (gap > 0.5) {
+        warnings.push(`En «${label}» las semanas suman ${sum} y el propio reporte dice ${values.total} en total; se publican las semanas tal como vienen.`);
       }
     }
   }
@@ -308,10 +318,12 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
         .map((line) => lineText(line.items)))
     : [];
 
+  // «Tema» suelto o, en los reportes antiguos, «Tema: Identificación de…».
+  const isTopic = (text: string) => /^tema\s*(?::|$)/i.test(text.trim());
   let talksTopic = "";
-  const talksPage = pages.findIndex((page) => page.some((item) => /^tema$/i.test(item[4].trim())));
+  const talksPage = pages.findIndex((page) => page.some((item) => isTopic(item[4])));
   if (talksPage >= 0) {
-    const anchor = pages[talksPage].find((item) => /^tema$/i.test(item[4].trim()))!;
+    const anchor = pages[talksPage].find((item) => isTopic(item[4]))!;
     talksTopic = linesOf(pages[talksPage].filter((item) => item[1] <= anchor[1] + 2))
       .map((line) => lineText(line.items))
       .join(" ")
@@ -361,7 +373,6 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
     { label: "Inspecciones", value: show(current.inspectionsWeek), detail: "Inspecciones" },
     { label: "Acciones", value: show(current.openActions), detail: "Correctivas en proceso" },
   ];
-  const warnings: string[] = [];
   const beyond = hours!.values!.weeks.slice(weekNumber).some((value) => value !== null);
   if (beyond) warnings.push(`El reporte es de la semana ${weekNumber} pero trae horas en semanas posteriores; no se publican.`);
   return { ok: true, report: { weekNumber, startDate, endDate, rows, metrics, findings, safeActs, talksTopic }, warnings };

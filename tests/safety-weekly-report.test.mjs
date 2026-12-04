@@ -5,9 +5,10 @@ import test from "node:test";
 import { parseWeeklySafetyReport } from "../lib/safety-weekly-report.ts";
 import { hasFixedPdfReader, readWithFixedPdfReader } from "../lib/fixed-pdf-readers.ts";
 
-// Posiciones de texto reales (pdf.js) de dos reportes de la oficina, sin los
-// nombres de las personas: noviembre (PDF comprimido con Ghostscript) y
-// octubre (PDF original, con cifras partidas como «2» + «30»).
+// Posiciones de texto reales (pdf.js) de reportes de la oficina, sin los
+// nombres de las personas: noviembre (PDF comprimido con Ghostscript),
+// octubre (PDF original, con cifras partidas como «2» + «30») y la
+// maquetación anterior de julio y agosto.
 const leer = async (nombre) => JSON.parse(await readFile(new URL(`./fixtures/seguridad-semanal-${nombre}.json`, import.meta.url), "utf8")).pages;
 const NOMBRE_NOV = "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.4  23-11-2026  al  28-11-2026 (comprimido).pdf";
 const NOMBRE_OCT = "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.4  26-10-2026  al  31-10-2026.pdf";
@@ -53,6 +54,43 @@ test("el reporte original de octubre une las cifras partidas y da lo que dice el
   assert.equal(rows[3].hoursCumulative, 196);
   assert.deepEqual(rows.map((row) => row.inspectionsWeek), [5, 5, 5, 7]);
   assert.deepEqual(rows.map((row) => row.eventsWeek), [5, 0, 0, 0]);
+});
+
+test("los reportes de julio (día sin cero, «Total, de empleados», «Tema:» en línea) también se leen", async () => {
+  const nombre = "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.1  06-07-2026  al  11-07-2026.pdf";
+  const resultado = parseWeeklySafetyReport(await leer("julio-s1"), nombre);
+  assert.equal(resultado.ok, true, resultado.reason);
+  const { report } = resultado;
+  // «6/07/2026 al 11/07/2026» en el documento, «06-07-2026» en el nombre.
+  assert.deepEqual([report.weekNumber, report.startDate, report.endDate], [1, "2026-07-06", "2026-07-11"]);
+  assert.deepEqual(report.rows.map((row) => [row.week, row.personnel, row.hoursWeek, row.eventsWeek, row.openActions]), [
+    ["S1 (6-11 jul)", 134, 48, 2, 3],
+  ]);
+  assert.match(report.talksTopic, /^Identificación de riesgos, trabajos en alturas/);
+  assert.equal(report.safeActs.length, 4);
+  assert.deepEqual(resultado.warnings, []);
+});
+
+test("un desliz de suma del propio reporte se publica con aviso; un descuadre grande, no", async () => {
+  const nombre = "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.2 10-08-2026 al 15-08-2026.pdf";
+  const paginas = await leer("agosto-s2");
+  const resultado = parseWeeklySafetyReport(paginas, nombre);
+  assert.equal(resultado.ok, true, resultado.reason);
+  // El documento dice 49 y 57 horas y «105.00» en total: mandan las semanas.
+  assert.deepEqual(resultado.report.rows.map((row) => [row.cutoff, row.hoursWeek, row.hoursCumulative, row.personnel]), [
+    ["2026-08-08", 49, 49, 135], ["2026-08-15", 57, 106, 135],
+  ]);
+  assert.equal(resultado.warnings.length, 1);
+  assert.match(resultado.warnings[0], /horas trabajadas.*suman 106.*dice 105/);
+  // El aviso llega al resumen de la carga.
+  const lectura = readWithFixedPdfReader({ extension: "pdf", sourceName: nombre, sourceCurrency: "DOP", pdfPages: paginas, reprocess: true });
+  assert.equal(lectura.updates.length, 3);
+  assert.match(lectura.warnings.join(" "), /suman 106/);
+  // Con un total que se aleja más de un 1 % ya no es un desliz: no se publica.
+  const descuadradas = paginas.map((pagina) => pagina.map((item) => item[4] === "105.00" ? [...item.slice(0, 4), "120.00"] : item));
+  const fallo = parseWeeklySafetyReport(descuadradas, nombre);
+  assert.equal(fallo.ok, false);
+  assert.match(fallo.reason, /horas trabajadas.*suma 106.*120/);
 });
 
 test("si el documento no cuadra consigo mismo, no se publica nada", async () => {
