@@ -131,3 +131,10 @@ test("la lectura directa y el lector fijo se unen sin repetir claves", async () 
   assert.deepEqual(fallida.updates, []);
   assert.match(fallida.summary, /^Autocomprobación fallida/);
 });
+
+test("la ruta de subida usa el lector fijo del Informe Ejecutivo y no lo completa con IA", async () => {
+  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
+  assert.match(route, /const lecturaInforme = lecturaFija \? null : await readExecutiveReportFixed\(/);
+  assert.match(route, /const deterministicExtraction = lecturaInforme \? mergeExecutiveReport\(lecturaDirecta, lecturaInforme\) : lecturaDirecta;/);
+  assert.match(route, /if \(lecturaInforme\) \{\s*aiDocuments = \[\];\s*extraction = \{ \.\.\.extraction, unmappedCandidates: lecturaInforme\.sections \};/);
+});
