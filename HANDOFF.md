@@ -55,10 +55,41 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
   «Autocomprobación fallida…». La primera subida aún se lee con IA como
   respaldo y el lector fijo la sustituye a los pocos minutos; una relectura
   (`reprocesar.mjs`, botón de reproceso) ya no vuelve a la IA. Pruebas con dos
-  reportes reales sin nombres: `tests/fixtures/seguridad-semanal-*.json`.
+  reportes reales sin nombres (cuatro: noviembre, octubre, julio y agosto):
+  `tests/fixtures/seguridad-semanal-*.json`.
   Para ver el texto de otro PDF: `comprobar-cargas.yml` con
   `detalle=texto-pdf`, `plan=<parte del nombre>` (y `horas=0` para volcar las
   posiciones; borrar después el registro de esa ejecución).
+- **Todos los reportes de Seguridad releídos con el lector fijo** (PR #315,
+  04/12/2026): los 15 reportes activos (julio a noviembre) están publicados
+  sin IA, revisiones 154–172. Los de julio y agosto tienen otra maquetación
+  que el lector ya admite: día sin cero («6/07/2026»), «Total, de empleados»
+  con coma y el tema de la charla en el mismo trozo que «Tema:». En los de
+  agosto el propio reporte suma mal las horas por una unidad (49 + 57 con
+  total 105): un desliz de hasta un 1 % se publica con aviso («las semanas
+  suman…; se publican tal como vienen»), un descuadre mayor sigue sin
+  publicarse. La serie `safetyWeeklySeries` tiene 17 semanas (julio, agosto,
+  S1 de septiembre, octubre y noviembre; faltan las semanas de septiembre que
+  la oficina no ha subido). El reporte de octubre S3 no trae página de
+  charlas: no hay tema que leer. Al releer un reporte antiguo, su foto y sus
+  hallazgos no pisan los de la última semana («3 de 5 cambios válidos» es lo
+  normal: entran la serie y las dos secciones).
+- **Copias sin archivo en secciones acumuladas** (PR #317): una publicación
+  sin archivo (una corrección antigua que copió el listado, revisión 91)
+  seguía aportando textos de la lectura con IA a «Charlas» y «Actos seguros».
+  Ahora deja de contar en cuanto un archivo vuelve a publicar esa sección
+  después; las secciones que sólo existen en la copia se conservan
+  (`lib/accumulating-sections.ts`).
+- **Diagnósticos de secciones** (PR #316): `ver-seccion-descubierta.yml`
+  oculta ya las cifras (una sección puede llevar importes; antes las imprimía
+  y hubo que borrar el registro de una ejecución). Para saber qué publicación
+  aporta a cada sección: `comprobar-cargas.yml` con `detalle=secciones`
+  (`plan=<parte del título>` opcional); no imprime valores.
+- Datos que la oficina debería revisar (el panel publica lo que dice el
+  documento): las horas pasan de 48–64 por semana a 13.800 a partir del
+  reporte de noviembre S3; varios reportes repiten accidentes en la S1 del mes
+  (2 en julio, 4 en septiembre, 5 en octubre y noviembre) y hay temas de charla
+  idénticos en semanas distintas (se muestran una sola vez).
 - La clave `AUTOMERGE_TOKEN` no caduca (así la creó el dueño).
 
 **Pendiente del plan, por orden:**

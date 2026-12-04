@@ -99,7 +99,9 @@ configuración y documentos, o si el grafo no ofrece resultados suficientes.
    se puede relanzar a mano.
 5. Diagnóstico de producción sin credenciales locales: lanzar
    `comprobar-cargas.yml` (entrada `detalle`: `0`, `auditoria-flujo`,
-   `migrar-cortes`, `presentacion`…) y leer su registro.
+   `migrar-cortes`, `presentacion`, `seguridad`, `secciones`, `texto-pdf`…) y
+   leer su registro. Ningún diagnóstico imprime importes; si uno vuelca el
+   contenido de un documento, se borra después el registro de esa ejecución.
 
 ## Automatización de cargas (no la rompas)
 
