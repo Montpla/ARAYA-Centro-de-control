@@ -92,7 +92,7 @@ if (controlRoomResponse.ok) {
   // la Curva S). Son porcentajes y fechas, no cifras de dinero.
   const planning = controlRoom.planning ?? {};
   console.log("=== Resumen tal como lo sirve producción (derivado) ===");
-  console.log(`avance físico: ${planning.physicalActual ?? "?"}% · plan: ${planning.kpiPlan ?? "?"}% · desvío: ${planning.kpiDeviationPoints ?? "?"} pp`);
+  console.log(`avance físico: ${planning.physicalActual ?? "?"}%${planning.curveActualProvisional ? " (provisional, estimado con la cubicación)" : ""} · plan: ${planning.kpiPlan ?? "?"}% · desvío: ${planning.kpiDeviationPoints ?? "?"} pp`);
   console.log(`Curva S en el corte: ${planning.curveCutoffLabel ?? "?"} · ejecutado ${planning.curveActualAtCutoff ?? "?"}% · plan ${planning.curvePlanAtCutoff ?? "?"}%`);
   console.log(`fin previsto: ${planning.forecastFinish ?? "?"} · fin base: ${planning.baselineFinish ?? "?"}`);
 }

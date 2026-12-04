@@ -17,7 +17,7 @@ import {
   activeBuildingsProgress,
   projectDateForDisplay,
 } from "./progress-model";
-import { anchorDeclaredCutoff, clearTrailingMonthlyActualPlaceholders, currentPlannedProgress } from "./monthly-plan";
+import { anchorDeclaredCutoff, applyProvisionalActual, clearTrailingMonthlyActualPlaceholders, currentPlannedProgress } from "./monthly-plan";
 import { deriveUrbanismMapAreas, reconcileGeneralUrbanism } from "./urbanism-map-progress";
 import { alignUnitsWithBuildingProgress, syncUnitsWithBuildingPhases, unitOverallProgress } from "./unit-progress";
 
@@ -48,6 +48,7 @@ export function materializeSpatialLiveData(values: LiveDataMap) {
   const monthlyPlan = materializeLiveRoot("monthlyPlan", baselineMonthlyPlan, values);
   clearTrailingMonthlyActualPlaceholders(monthlyPlan);
   anchorDeclaredCutoff(monthlyPlan, snapshot);
+  applyProvisionalActual(monthlyPlan);
   const unitCount = buildings.reduce((total, building) => total + building.units.length, 0);
   const constructionDisciplines = materializeLiveRoot(
     "constructionDisciplines",

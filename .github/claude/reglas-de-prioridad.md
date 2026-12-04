@@ -84,6 +84,15 @@ Decisión del dueño: «deben mandar los edificios y la cubicación».
   global, tampoco en un mes nuevo (su total ponderado sólo se cita en el
   resumen de la carga). Si falta el Excel de la curva de un mes, la
   verificación avisa de que falta ese archivo; no es un fallo que arreglar.
+- **Avance provisional** (decisión del dueño, 04/12/2026: «si hay avance en los
+  edificios también debe avanzar la obra y la Curva S») **[en código:
+  `applyProvisionalActual` en `lib/monthly-plan.ts`]**: mientras no llega el
+  Excel de la curva de un mes que ya tiene cubicación, el ejecutado de ese mes
+  se estima como el último ejecutado oficial más lo que subió el total de la
+  cubicación entre los dos meses (la cubicación guarda su total en
+  `monthlyPlan.N.cubicacionProgress`). Se muestra marcado como provisional y
+  lo sustituye solo el ejecutado oficial cuando se publica. No se calcula si
+  falta la cubicación del mes base o si la cubicación retrocede.
 
 ## 5. Documentos con errores de origen
 

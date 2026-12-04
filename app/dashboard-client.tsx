@@ -27,7 +27,7 @@ import {
   progressBandDefinitions,
   type ProgressBandId,
 } from "../lib/progress-palette";
-import { anchorDeclaredCutoff, clearTrailingMonthlyActualPlaceholders, currentPlannedProgress } from "../lib/monthly-plan";
+import { anchorDeclaredCutoff, applyProvisionalActual, clearTrailingMonthlyActualPlaceholders, currentPlannedProgress, latestActualIsProvisional } from "../lib/monthly-plan";
 import {
   technicalPlanCoordinates as planCoordinates,
   visualPlanCoordinates,
@@ -1530,6 +1530,7 @@ function synchronizeDerivedDashboardState() {
   // resumen y Curva S compartan siempre el mismo corte válido.
   clearTrailingMonthlyActualPlaceholders(monthlyPlan);
   anchorDeclaredCutoff(monthlyPlan, projectSnapshot);
+  applyProvisionalActual(monthlyPlan);
   let cutoffIndex = -1;
   for (let index = 0; index < monthlyPlan.length; index += 1) {
     if (monthlyPlan[index].actual !== null) cutoffIndex = index;
@@ -3149,11 +3150,11 @@ function ProgressChart({ data = monthlyPlan }: { data?: typeof monthlyPlan }) {
                       cy={yFor(point.actual)}
                       r="3.8"
                     >
-                      <title>{`${monthLabel(index)} · Ejecutado real ${number.format(point.actual)}%`}</title>
+                      <title>{`${monthLabel(index)} · ${point.actualProvisional ? "Ejecutado provisional (estimado con la cubicación)" : "Ejecutado real"} ${number.format(point.actual)}%`}</title>
                     </circle>
                     {point.actual > 0 && (
                       <text className="line-chart-value actual" x={xFor(index)} y={Math.min(plotBottom + 21, yFor(point.actual) + 18)}>
-                        {number.format(point.actual)}
+                        {number.format(point.actual)}{point.actualProvisional ? "*" : ""}
                       </text>
                     )}
                   </>
@@ -3188,7 +3189,9 @@ function ProgressChart({ data = monthlyPlan }: { data?: typeof monthlyPlan }) {
       <div className="s-curve-reconciliation-note">
         <strong>Fuente del avance físico global:</strong>
         <span>
-          {" "}El {number.format(projectSnapshot.overallProgress)}% que se muestra en todo el tablero es el “Ejecutado Real” de la Curva S en el mes del corte: el avance físico total de la última cubicación certificada (carátula, ponderado por el presupuesto de cada edificio y de urbanismo), no un promedio calculado aquí.
+          {" "}{latestActualIsProvisional(monthlyPlan)
+            ? `El ${number.format(projectSnapshot.overallProgress)}% (marcado con *) es provisional: todavía no se ha subido el Excel de la curva de ese mes, así que se estima sumando al último ejecutado oficial lo que avanzó la cubicación. Se sustituirá solo por la cifra oficial cuando llegue ese Excel.`
+            : `El ${number.format(projectSnapshot.overallProgress)}% que se muestra en todo el tablero es el “Ejecutado Real” de la Curva S en el mes del corte, tomado del Excel de la curva reprogramada (bloque de ejecutados), no un promedio calculado aquí.`}
           Como referencia de apoyo, el cálculo apartamento a apartamento (4 disciplinas por unidad) da {number.format(projectSnapshot.apartmentAverageProgress)}%.
         </span>
       </div>
@@ -3639,10 +3642,10 @@ function SimpleOverviewSlides({
       </button>
       {slideIds[slide] === "avance" && (
         <article className="simple-overview-slide">
-          <span className="section-kicker">AVANCE FÍSICO · CORTE {projectSnapshot.declaredCutoff}</span>
+          <span className="section-kicker">AVANCE FÍSICO · CORTE {projectSnapshot.declaredCutoff}{latestActualIsProvisional(monthlyPlan) ? " · PROVISIONAL CON LA CUBICACIÓN POSTERIOR" : ""}</span>
           <ProgressRing value={projectSnapshot.overallProgress} />
           <p>
-            {number.format(projectSnapshot.overallProgress)}% ejecutado frente a{" "}
+            {number.format(projectSnapshot.overallProgress)}% ejecutado{latestActualIsProvisional(monthlyPlan) ? " (provisional)" : ""} frente a{" "}
             {number.format(projectSnapshot.plannedProgress)}% previsto · {number.format(Math.abs(projectSnapshot.deviationPoints))} pp{" "}
             {projectSnapshot.deviationPoints < 0 ? "por debajo" : "por encima"} del plan.
           </p>
@@ -3736,7 +3739,7 @@ function Overview({
             <h2>El avance físico está {number.format(Math.abs(projectSnapshot.deviationPoints))} puntos {projectSnapshot.deviationPoints < 0 ? "por debajo" : "por encima"} del plan.</h2>
             <p>
               El Centro de Control registra {number.format(projectSnapshot.overallProgress)}%
-              ejecutado frente a {number.format(projectSnapshot.plannedProgress)}% previsto.
+              ejecutado{latestActualIsProvisional(monthlyPlan) ? " (provisional, estimado con la última cubicación hasta que llegue el Excel de la curva del mes)" : ""} frente a {number.format(projectSnapshot.plannedProgress)}% previsto.
               El cronograma y cada ficha espacial usan la misma revisión viva.
             </p>
             <div className="project-meta">
@@ -3810,7 +3813,7 @@ function Planning() {
   return (
     <div className="view-stack">
       <section className="stat-grid wide">
-        <StatCard eyebrow="Avance físico" value={`${number.format(projectSnapshot.overallProgress)}%`} detail={`Plan ${number.format(projectSnapshot.plannedProgress)}% · fuente viva`} tone="warn" />
+        <StatCard eyebrow="Avance físico" value={`${number.format(projectSnapshot.overallProgress)}%`} detail={`Plan ${number.format(projectSnapshot.plannedProgress)}% · ${latestActualIsProvisional(monthlyPlan) ? "provisional, estimado con la cubicación" : "fuente viva"}`} tone="warn" />
         <StatCard eyebrow="Fin previsto" value={projectSnapshot.forecastFinish} detail={`${projectSnapshot.deviationDays >= 0 ? "+" : ""}${projectSnapshot.deviationDays} días frente a base`} tone="danger" />
         <StatCard eyebrow="Paquetes" value={`${workPackages.length}`} detail="6 con avance registrado" />
         <StatCard eyebrow="Camino crítico" value={`${workPackages.filter((item) => item.critical).length} paquetes`} detail="Marcados como críticos en el MPP" tone="warn" />

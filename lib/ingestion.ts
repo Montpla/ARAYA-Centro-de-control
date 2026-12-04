@@ -1086,6 +1086,18 @@ function extractCubicacionCoverProgress(
   const overallNote = overallProgress !== null
     ? ` Total ponderado de la cubicación: ${Math.round(overallProgress * 100) / 100} % (referencia; el avance global lo fija el Excel de la curva).`
     : "";
+  // El total se guarda en el mes de la cubicación como referencia: con él se
+  // estima el avance provisional de un mes cuyo Excel de la curva aún no ha
+  // llegado (applyProvisionalActual en lib/monthly-plan.ts). Sin periodo
+  // propio (el corte es el día de carga) no se sabe a qué mes pertenece.
+  if (overallProgress !== null) {
+    const cutoffMatch = /^(\d{4})-(\d{2})/.exec(defaults.cutoff ?? "");
+    const isUploadDay = defaults.cutoff === new Date().toISOString().slice(0, 10);
+    const monthIndex = cutoffMatch ? (Number(cutoffMatch[1]) - 2025) * 12 + (Number(cutoffMatch[2]) - 6) : -1;
+    if (!isUploadDay && monthIndex >= 0 && monthIndex < CURVA_S_MONTH_COUNT) {
+      updates.push({ key: `monthlyPlan.${monthIndex}.cubicacionProgress`, value: Math.round(overallProgress * 100) / 100, ...baseUpdate });
+    }
+  }
   return {
     updates,
     summary: `${buildingCodes.length} edificios y urbanismo actualizados desde la caratula de la cubicacion.${overallNote}`,
