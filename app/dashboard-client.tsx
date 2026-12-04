@@ -38,6 +38,7 @@ import {
 import { computedView } from "../lib/computed-view";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
 import { describeSafetySource } from "../lib/safety-source";
+import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
 import {
   STAT_CARD_FRESHNESS_KEYS,
   readFreshness,
@@ -1477,6 +1478,13 @@ function synchronizeDerivedDashboardState() {
   );
   projectSnapshot.buildings = buildings;
   projectSnapshot.urbanismAreas = urbanismAreas;
+  // Una sola sección por concepto (la más reciente): los reportes repetían
+  // «Actos seguros» o las charlas de seguridad con títulos distintos.
+  const uniqueSections = dedupeDiscoveredSections(discoveredSections)
+    .map((section) => section && typeof section.title === "string"
+      ? { ...section, title: canonicalSectionTitle(section.title) }
+      : section);
+  discoveredSections.splice(0, discoveredSections.length, ...uniqueSections);
   // Un balance de comprobación nuevo sólo publica fiduciaryBalanceSections
   // (los tres totales por sección); fiduciaryStatementSummary.balance
   // duplica esos mismos totales en un objeto de resumen aparte y se queda

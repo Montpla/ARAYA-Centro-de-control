@@ -4,6 +4,8 @@ import { getDb } from "../db";
 import { liveDataEvents, uploadedFiles } from "../db/schema";
 import { validateLiveDataContract } from "./live-data-contract";
 import { ACCUMULATING_SERIES_KEYS, accumulatingSeriesIssue } from "./accumulating-series";
+import { accumulatingSectionIssue } from "./accumulating-sections";
+import { materializeLiveRoot } from "./live-data";
 import { readEffectiveLiveData } from "./effective-live-data";
 import {
   affectedViewsForUpdates,
@@ -48,6 +50,14 @@ export async function verifyPublishedLiveData(input: {
     // reporte esté en ella (lib/accumulating-series.ts).
     if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) {
       const issue = accumulatingSeriesIssue(update, snapshot.values[update.key]);
+      if (issue) issues.push(`${update.key}: ${issue}`);
+      continue;
+    }
+    // Sección con el mismo nombre: lo publicado debe estar en la sección
+    // vigente acumulada (lib/accumulating-sections.ts).
+    if (/^discoveredSections\.\d+$/.test(update.key)) {
+      const sections = materializeLiveRoot("discoveredSections", [] as unknown[], snapshot.values);
+      const issue = accumulatingSectionIssue(update, Array.isArray(sections) ? sections : []);
       if (issue) issues.push(`${update.key}: ${issue}`);
       continue;
     }

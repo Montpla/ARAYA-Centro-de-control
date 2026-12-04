@@ -2,6 +2,7 @@ import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { ACCUMULATING_SERIES_KEYS, mergeAccumulatingSeries, type SeriesCandidate } from "./accumulating-series";
 import { projectCutoffSourceAllowed } from "./narrative-update-scope";
+import { applyAccumulatingSections, type SectionPublication } from "./accumulating-sections";
 import { liveDataEvents, liveDataHistory, uploadedFiles } from "../db/schema";
 import {
   LiveDataMap,
@@ -591,6 +592,26 @@ async function readAccumulatingSeriesRows(): Promise<Array<SeriesCandidate & { k
   `);
 }
 
+// Todas las publicaciones vigentes de secciones descubiertas; ver
+// lib/accumulating-sections.ts.
+async function readSectionPublications(): Promise<SectionPublication[]> {
+  const db = getDb();
+  return db.all<SectionPublication>(sql`
+    SELECT h.key AS key, h.value_json AS valueJson, h.event_id AS eventId, h.id AS historyId,
+      COALESCE(NULLIF(h.cutoff, ''), e.cutoff) AS cutoff
+    FROM live_data_history h
+    INNER JOIN live_data_events e ON e.id = h.event_id
+    LEFT JOIN uploaded_files f ON f.id = h.source_file_id
+    WHERE e.status = 'published'
+      AND (h.key = 'discoveredSections' OR h.key LIKE 'discoveredSections.%')
+      AND (
+        h.source_file_id = ''
+        OR f.id IS NULL
+        OR (f.deleted_at = '' AND f.superseded_by_file_id = '')
+      )
+  `);
+}
+
 export function applyAccumulatingSeries(
   snapshot: EffectiveLiveDataSnapshot,
   seriesRows: Array<SeriesCandidate & { key: string }>,
@@ -607,12 +628,14 @@ export function applyAccumulatingSeries(
 }
 
 export async function readEffectiveLiveData(financeAccess: boolean) {
-  const [rows, events, seriesRows] = await Promise.all([
+  const [rows, events, seriesRows, sectionRows] = await Promise.all([
     readEffectivePublishedRows(),
     readLatestPublishedEvents(),
     readAccumulatingSeriesRows(),
+    readSectionPublications(),
   ]);
   const snapshot = applyAccumulatingSeries(deriveEffectiveLiveDataSnapshot(rows, financeAccess), seriesRows);
+  applyAccumulatingSections(snapshot.values, snapshot.points, sectionRows);
   const latestEvent = selectLatestVisiblePublishedEvent(events, financeAccess) ?? snapshot.latestEvent;
   return {
     ...snapshot,

@@ -33,7 +33,12 @@ if (!liveResponse.ok) {
   process.exit(1);
 }
 const live = await liveResponse.json();
-const secciones = Array.isArray(live.values?.discoveredSections) ? live.values.discoveredSections : [];
+// Las secciones viven en la raíz y en huecos sueltos (discoveredSections.N):
+// se combinan igual que en el panel para no enseñar sólo la lista base.
+const { materializeLiveRoot } = await import("../lib/live-data.ts");
+const combinadas = materializeLiveRoot("discoveredSections", [], live.values ?? {});
+const secciones = (Array.isArray(combinadas) ? combinadas : []).map((seccion, hueco) => seccion ? { ...seccion, hueco } : null).filter(Boolean);
+const procedencia = live.provenance ?? {};
 
 console.log(`=== ${secciones.length} sección(es) descubierta(s) en total ===`);
 const coincidencias = FRAGMENTO
@@ -46,7 +51,9 @@ if (!coincidencias.length) {
 }
 
 for (const seccion of coincidencias) {
-  console.log(`\n--- ${seccion.title} (${seccion.id}) ---`);
+  console.log(`\n--- [hueco ${seccion.hueco}] ${seccion.title} (${seccion.id}) ---`);
+  const origenHueco = procedencia[`discoveredSections.${seccion.hueco}`];
+  if (origenHueco) console.log(`publicado: rev ${origenHueco.revision} · ${origenHueco.sourceName ?? ""} · corte ${origenHueco.cutoff ?? "—"}`);
   console.log(`área: ${seccion.area} · confianza: ${seccion.confidence} · detectado: ${seccion.detectedAt}`);
   console.log(`origen: ${seccion.sourceName ?? "(desconocido)"}`);
   console.log(`descripción: ${seccion.description || "(sin descripción)"}`);
