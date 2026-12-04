@@ -14,3 +14,16 @@ test("el volcado de estructura de un XLSX no imprime importes", () => {
   }) ?? [];
   assert.deepEqual(importes, []);
 });
+
+// Las secciones descubiertas pueden llevar importes (retenciones, presupuesto):
+// los diagnósticos que acaban en el registro de Actions los ocultan o no
+// imprimen valores.
+test("los volcados de secciones descubiertas no imprimen importes", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const volcado = await readFile(new URL("../scripts/ver-seccion-descubierta.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(volcado, /\$\{valor\.value\}|\$\{punto\.value\}/);
+  assert.match(volcado, /sinImportes\(valor\.value\)/);
+  assert.match(volcado, /sinImportes\(punto\.value\)/);
+  const publicaciones = await readFile(new URL("../scripts/ver-publicaciones-seccion.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(publicaciones, /\.value\b/);
+});
