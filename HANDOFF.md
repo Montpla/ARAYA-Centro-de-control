@@ -9,6 +9,49 @@ Zona horaria del usuario: Europe/Madrid
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
 
+## Plan «cargas sin intervención» y avance provisional (04/12/2026, noche)
+
+El dueño pidió resolver de raíz que cada carga de la oficina necesite un arreglo
+a mano. Diagnóstico: (1) la lectura con IA no devuelve siempre lo mismo; (2)
+cada tipo de dato necesitaba su regla de combinación; (3) nada impedía que un
+archivo escribiera fuera de su terreno; (4) el arreglo automático no podía
+fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
+
+**Hecho (PR #311 y #312):**
+
+- **Avance provisional** (`applyProvisionalActual`, `lib/monthly-plan.ts`):
+  decisión del dueño, «si hay avance en los edificios también debe avanzar la
+  obra y la Curva S». La cubicación guarda su total en
+  `monthlyPlan.N.cubicacionProgress`; un mes con cubicación y sin Excel de la
+  curva se estima como último ejecutado oficial + subida de la cubicación.
+  Hoy: **39,04 % provisional** (32,06 + 44,99 − 38,01), plan de noviembre
+  54,46 %, desvío −15,42 pp. El panel lo marca como provisional y lo sustituye
+  solo el ejecutado oficial al subir el Excel de la curva de noviembre.
+- **Fichas por tipo de archivo** (`lib/document-profiles.ts`): Seguridad
+  semanal, cubicación, curva reprogramada, Gantt HTML y flujo reprogramado
+  sólo publican las claves de su ámbito (comprobadas contra lo que publicaron
+  en producción). Lo que quede fuera se ignora con una advertencia.
+- **Fusión automática preparada** (`verificar-carga.yml`): con el secreto
+  `AUTOMERGE_TOKEN` el paso de fusión reabre el PR del arreglo para que la CI
+  corra como comprobación del propio PR, fusiona y espera el despliegue.
+  Claude no recibe esa clave. **Falta que el dueño cree el secreto** (pasos
+  dados en el chat: token de acceso «fine-grained» sólo de este repositorio
+  con Contents, Pull requests y Actions en lectura y escritura).
+
+**Pendiente del plan, por orden:**
+
+1. Lector fijo (sin IA) del reporte semanal de Seguridad: hace falta volcar
+   la estructura de texto de un reporte real con un diagnóstico y escribir el
+   lector contra ella; después, Informe Ejecutivo.
+2. Ampliar las fichas al Informe Ejecutivo, Excel maestro de gráficos y
+   Project cuando su conjunto de datos esté cerrado.
+3. Juego de archivos reales (con importes ocultos) como prueba de regresión
+   de extremo a extremo antes de cada despliegue.
+4. Reintentos desde Cloudflare (tarea programada cada 15 min) para no
+   depender de los cron de GitHub.
+5. Un solo aviso claro por archivo («✔ Integrado» / «⚠ Falta el Excel de la
+   curva de noviembre» / «⚠ La oficina debe revisar este reporte»).
+
 ## Secciones descubiertas y cubicación de noviembre (04/12/2026, tarde)
 
 - **Secciones con el mismo nombre se acumulan** (decisión del dueño: «añade lo

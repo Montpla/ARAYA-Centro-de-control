@@ -96,6 +96,7 @@ import { normalizeLiveDataUpdates, publishLiveDataUpdates } from "../../../lib/p
 import { publicationKeyConflict } from "../../../lib/live-data-publication-recovery";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
 import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
+import { documentProfileAllowsKey, documentProfileFor } from "../../../lib/document-profiles";
 import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
@@ -1932,6 +1933,22 @@ export async function POST(request: Request) {
     // projectCutoffSourceAllowed en lib/narrative-update-scope.ts).
     normalizacion.normalized = normalizacion.normalized
       .filter((update) => projectCutoffSourceAllowed(update.key, resolvedArea, candidate.name));
+    // Ficha del tipo de archivo (lib/document-profiles.ts): un archivo
+    // recurrente sólo publica los datos de su ámbito.
+    const fueraDeFicha = normalizacion.normalized
+      .filter((update) => !documentProfileAllowsKey(candidate.name, update.key))
+      .map((update) => update.key);
+    if (fueraDeFicha.length) {
+      normalizacion.normalized = normalizacion.normalized
+        .filter((update) => documentProfileAllowsKey(candidate.name, update.key));
+      extraction = {
+        ...extraction,
+        warnings: [
+          ...extraction.warnings,
+          `${fueraDeFicha.length} dato(s) quedan fuera del ámbito de «${documentProfileFor(candidate.name)?.label ?? "este tipo de archivo"}» y no se publican: ${fueraDeFicha.slice(0, 5).join(", ")}${fueraDeFicha.length > 5 ? "…" : ""}.`,
+        ],
+      };
+    }
     const sinChoques = resolvePublicationKeyConflicts(normalizacion.normalized);
     const extractedUpdates = sinChoques.resueltas;
     const extractedUpdateConfidences = resolveNormalizedUpdateConfidences(
