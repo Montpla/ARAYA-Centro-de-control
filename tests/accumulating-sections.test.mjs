@@ -41,3 +41,40 @@ test("tras publicar, lo que trae el archivo debe estar en la sección acumulada"
   assert.equal(accumulatingSectionIssue({ valueJson: JSON.stringify(seccion("ACTOS SEGUROS", ["Orden y limpieza"])) }, vigente), null);
   assert.match(accumulatingSectionIssue({ valueJson: JSON.stringify(seccion("Actos seguros", ["Algo nuevo"])) }, vigente), /no aparecen/);
 });
+
+test("releer un archivo sustituye lo que ese archivo aportó a la sección", () => {
+  const values = { "discoveredSections.3": seccion("Actos seguros", ["Texto del lector fijo"]) };
+  const points = [{ key: "discoveredSections.3", valueJson: "" }];
+  applyAccumulatingSections(values, points, [
+    // Primera lectura (asistida) y relectura (lector fijo) del mismo archivo.
+    { ...publicacion("discoveredSections.3", seccion("ACTOS SEGUROS", ["Texto parecido de la IA"]), 160, "2026-12-05"), sourceFileId: "archivo-1" },
+    { ...publicacion("discoveredSections.3", seccion("Actos seguros", ["Texto del lector fijo"]), 161, "2026-12-05"), sourceFileId: "archivo-1" },
+    { ...publicacion("discoveredSections.3", seccion("Actos seguros", ["De otra semana"]), 150, "2026-11-28"), sourceFileId: "archivo-2" },
+  ]);
+  assert.deepEqual(values["discoveredSections.3"].values.map((v) => v.value), ["Texto del lector fijo", "De otra semana"]);
+});
+
+test("una copia sin archivo se retira cuando un archivo vuelve a publicar la sección", () => {
+  // Caso real: una corrección antigua copió «Tema» con el texto de la lectura
+  // asistida; al releer los reportes con el lector fijo, la copia sobraba.
+  const values = {
+    discoveredSections: [seccion("Tema", ["Texto parecido de la IA"]), seccion("Certificaciones", ["Tres"])],
+    "discoveredSections.5": seccion("Charlas de seguridad (SST)", ["Tema exacto del reporte"]),
+  };
+  const points = Object.keys(values).map((key) => ({ key, valueJson: "" }));
+  const copia = publicacion("discoveredSections", values.discoveredSections, 91, "2026-08-24");
+  const delArchivo = { ...publicacion("discoveredSections.5", values["discoveredSections.5"], 165, "2026-07-18"), sourceFileId: "reporte-julio" };
+  applyAccumulatingSections(values, points, [copia, delArchivo]);
+  assert.deepEqual(values["discoveredSections.5"].values.map((v) => v.value), ["Tema exacto del reporte"]);
+  assert.deepEqual(values.discoveredSections[0].values.map((v) => v.value), ["Tema exacto del reporte"]);
+  // Una sección que sólo existe en la copia se conserva tal cual.
+  assert.deepEqual(values.discoveredSections[1].values.map((v) => v.value), ["Tres"]);
+
+  // Una corrección sin archivo posterior a la última lectura sí cuenta.
+  const posteriores = { "discoveredSections.5": seccion("Charlas de seguridad (SST)", ["Tema exacto del reporte"]) };
+  applyAccumulatingSections(posteriores, [{ key: "discoveredSections.5", valueJson: "" }], [
+    delArchivo,
+    publicacion("discoveredSections.5", seccion("Charlas de seguridad (SST)", ["Añadido a mano"]), 170, "2026-07-18"),
+  ]);
+  assert.deepEqual(posteriores["discoveredSections.5"].values.map((v) => v.value).sort(), ["Añadido a mano", "Tema exacto del reporte"]);
+});
