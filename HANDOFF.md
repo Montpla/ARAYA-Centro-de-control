@@ -34,9 +34,12 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
 - **Fusión automática preparada** (`verificar-carga.yml`): con el secreto
   `AUTOMERGE_TOKEN` el paso de fusión reabre el PR del arreglo para que la CI
   corra como comprobación del propio PR, fusiona y espera el despliegue.
-  Claude no recibe esa clave. **Falta que el dueño cree el secreto** (pasos
-  dados en el chat: token de acceso «fine-grained» sólo de este repositorio
-  con Contents, Pull requests y Actions en lectura y escritura).
+  Claude no recibe esa clave. El dueño creó el secreto el 04/12/2026 (token de
+  acceso «fine-grained» sólo de este repositorio con Contents, Pull requests y
+  Actions en lectura y escritura; **caduca y hay que renovarlo**: si la fusión
+  automática vuelve a fallar con un 401/403, es lo primero que mirar). Este
+  mismo cambio se fusionó con el circuito automático (`fusionar_pr`) como
+  prueba de extremo a extremo.
 
 **Pendiente del plan, por orden:**
 
