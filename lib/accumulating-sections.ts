@@ -74,7 +74,11 @@ function instancesOf(publications: SectionPublication[]) {
         latestByFile.set(instance.sourceFileId, instance);
       }
     }
-    byIdentity.set(identity, [...anonymous, ...latestByFile.values()]);
+    // Una publicación sin archivo (una corrección o una copia del listado)
+    // no tiene documento propio: en cuanto un archivo vuelve a publicar esa
+    // sección, manda lo que dicen los archivos y la copia antigua se retira.
+    const lastFromFiles = Math.max(0, ...[...latestByFile.values()].map((instance) => instance.eventId));
+    byIdentity.set(identity, [...anonymous.filter((instance) => instance.eventId > lastFromFiles), ...latestByFile.values()]);
   }
   return byIdentity;
 }

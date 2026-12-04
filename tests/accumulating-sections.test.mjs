@@ -53,3 +53,28 @@ test("releer un archivo sustituye lo que ese archivo aportó a la sección", () 
   ]);
   assert.deepEqual(values["discoveredSections.3"].values.map((v) => v.value), ["Texto del lector fijo", "De otra semana"]);
 });
+
+test("una copia sin archivo se retira cuando un archivo vuelve a publicar la sección", () => {
+  // Caso real: una corrección antigua copió «Tema» con el texto de la lectura
+  // asistida; al releer los reportes con el lector fijo, la copia sobraba.
+  const values = {
+    discoveredSections: [seccion("Tema", ["Texto parecido de la IA"]), seccion("Certificaciones", ["Tres"])],
+    "discoveredSections.5": seccion("Charlas de seguridad (SST)", ["Tema exacto del reporte"]),
+  };
+  const points = Object.keys(values).map((key) => ({ key, valueJson: "" }));
+  const copia = publicacion("discoveredSections", values.discoveredSections, 91, "2026-08-24");
+  const delArchivo = { ...publicacion("discoveredSections.5", values["discoveredSections.5"], 165, "2026-07-18"), sourceFileId: "reporte-julio" };
+  applyAccumulatingSections(values, points, [copia, delArchivo]);
+  assert.deepEqual(values["discoveredSections.5"].values.map((v) => v.value), ["Tema exacto del reporte"]);
+  assert.deepEqual(values.discoveredSections[0].values.map((v) => v.value), ["Tema exacto del reporte"]);
+  // Una sección que sólo existe en la copia se conserva tal cual.
+  assert.deepEqual(values.discoveredSections[1].values.map((v) => v.value), ["Tres"]);
+
+  // Una corrección sin archivo posterior a la última lectura sí cuenta.
+  const posteriores = { "discoveredSections.5": seccion("Charlas de seguridad (SST)", ["Tema exacto del reporte"]) };
+  applyAccumulatingSections(posteriores, [{ key: "discoveredSections.5", valueJson: "" }], [
+    delArchivo,
+    publicacion("discoveredSections.5", seccion("Charlas de seguridad (SST)", ["Añadido a mano"]), 170, "2026-07-18"),
+  ]);
+  assert.deepEqual(posteriores["discoveredSections.5"].values.map((v) => v.value).sort(), ["Añadido a mano", "Tema exacto del reporte"]);
+});
