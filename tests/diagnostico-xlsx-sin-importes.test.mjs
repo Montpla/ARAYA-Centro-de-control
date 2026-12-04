@@ -57,3 +57,13 @@ test("el volcado del Informe Ejecutivo funciona con un archivo local", () => {
   assert.match(salida, /--- lámina 1 ---/);
   assert.match(salida, /Edif\. 3 \| 100% \| 100% \| 34\.7%/);
 });
+
+test("un gráfico sólo enseña valores si todo su contexto es de porcentajes", () => {
+  // Caso real: en un gráfico de flujo en millones la serie «Real» no lleva la
+  // palabra dinero y salía sin ocultar. Cifras del archivo de prueba inventadas.
+  const salida = execFileSync("node", ["scripts/ver-estructura-informe.mjs"], { encoding: "utf8", env: { ...process.env, ARCHIVO_LOCAL: "tests/fixtures/informe-graficos.pptx" } });
+  for (const importe of ["61.5", "72.25", "33.75", "44.5", "18.75", "27.5"]) assert.ok(!salida.includes(importe), `se ve ${importe}`);
+  assert.match(salida, /serie «Real»[\s\S]*?# × 2 \(ocultos\)/);
+  // Los porcentajes de avance sí se ven.
+  assert.match(salida, /valores: 20\.4, 8\.3/);
+});
