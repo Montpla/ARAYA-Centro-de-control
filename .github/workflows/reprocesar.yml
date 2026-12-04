@@ -55,4 +55,7 @@ jobs:
           REEMPLAZAR: ${{ inputs.reemplazar }}
           APLICAR: ${{ inputs.aplicar }}
           DEBUG: ${{ inputs.debug }}
-        run: node scripts/reprocesar.mjs
+        # pdf.js hace falta para los archivos con lector fijo de PDF.
+        run: |
+          npm ci --no-audit --no-fund >/dev/null
+          node scripts/reprocesar.mjs

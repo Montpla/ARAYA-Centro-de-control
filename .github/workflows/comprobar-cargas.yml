@@ -109,6 +109,16 @@ jobs:
           export CHROME_PATH="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           echo "Navegador: $CHROME_PATH"
           node scripts/ver-panel-navegador.mjs
+      - name: Texto de un PDF con el lector propio
+        if: ${{ inputs.detalle == 'texto-pdf' }}
+        env:
+          DEPLOY_VERIFY_EMAIL: ${{ secrets.DEPLOY_VERIFY_EMAIL }}
+          DEPLOY_VERIFY_PIN: ${{ secrets.DEPLOY_VERIFY_PIN }}
+          FILTRO: ${{ inputs.plan }}
+          ELEMENTOS: ${{ inputs.horas == '0' && '1' || '0' }}
+        run: |
+          npm ci --no-audit --no-fund >/dev/null
+          node scripts/ver-texto-pdf.mjs
       - name: Urbanismo y zonas en la última presentación
         if: ${{ inputs.detalle == 'presentacion' }}
         env:

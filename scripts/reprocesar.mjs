@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hasFixedPdfReader } from "../lib/fixed-pdf-readers.ts";
 
 const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
@@ -132,6 +133,17 @@ for (const f of objetivo) {
       continue;
     }
     console.log(`  · ${f.originalName}: expediente previo retirado; se re-ingiere como alta nueva.`);
+  }
+
+  // Un archivo con lector fijo de PDF (reporte semanal de Seguridad) no se
+  // relee con IA: se delega en el lector fijo, que saca el texto con pdf.js.
+  if (!REEMPLAZAR && hasFixedPdfReader(f.originalName, String(f.extension))) {
+    try {
+      execFileSync("node", ["scripts/lector-fijo-pdf.mjs"], { stdio: "inherit", env: { ...process.env, FILE_ID: f.id, SOLO_COMPROBAR: "0" } });
+    } catch {
+      console.error(`✖ ${f.originalName}: el lector fijo no pudo leerlo.`);
+    }
+    continue;
   }
 
   const form = new FormData();
