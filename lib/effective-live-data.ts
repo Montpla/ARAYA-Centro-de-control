@@ -1,6 +1,7 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { ACCUMULATING_SERIES_KEYS, mergeAccumulatingSeries, type SeriesCandidate } from "./accumulating-series";
+import { projectCutoffSourceAllowed } from "./narrative-update-scope";
 import { liveDataEvents, liveDataHistory, uploadedFiles } from "../db/schema";
 import {
   LiveDataMap,
@@ -230,6 +231,9 @@ export function deriveEffectiveLiveDataSnapshot(
       eventProtected.set(row.eventId, true);
     }
     if (!sourceIsActive(row)) continue;
+    // Un reporte de Seguridad publicado antes de esta regla pudo fijar el
+    // corte de la obra; no cuenta (ver projectCutoffSourceAllowed).
+    if (!projectCutoffSourceAllowed(row.key, row.linkedFileArea || row.area, row.sourceName)) continue;
     if (normalizedCutoff(row)) {
       const current = bestDatedByKey.get(row.key);
       if (!current || compareEffectiveRevision(row, current) > 0) bestDatedByKey.set(row.key, row);
