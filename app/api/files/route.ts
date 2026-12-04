@@ -94,7 +94,7 @@ import { assertLiveDataContracts, getContractRootsSnapshot, selectContractSafeUp
 import { normalizeLiveDataUpdates, publishLiveDataUpdates } from "../../../lib/publish-live-data";
 import { publicationKeyConflict } from "../../../lib/live-data-publication-recovery";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
-import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate } from "../../../lib/narrative-update-scope";
+import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
 import { triggerMppConversion } from "../../../lib/mpp-conversion-trigger";
@@ -1924,6 +1924,10 @@ export async function POST(request: Request) {
       : { normalized: [], descartadas: 0 };
     // Se resuelve el choque lista/fila (y los duplicados) antes de seguir, para
     // que nunca llegue a la publicación desde la ingesta automática.
+    // Un reporte de Seguridad no fija el corte de la obra (ver
+    // projectCutoffSourceAllowed en lib/narrative-update-scope.ts).
+    normalizacion.normalized = normalizacion.normalized
+      .filter((update) => projectCutoffSourceAllowed(update.key, resolvedArea, candidate.name));
     const sinChoques = resolvePublicationKeyConflicts(normalizacion.normalized);
     const extractedUpdates = sinChoques.resueltas;
     const extractedUpdateConfidences = resolveNormalizedUpdateConfidences(

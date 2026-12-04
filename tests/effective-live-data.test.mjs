@@ -48,9 +48,11 @@ async function loadCore() {
   const compiledModule = { exports: {} };
   const schemaStub = new Proxy({}, { get: () => ({}) });
   const accumulatingSeries = await import("../lib/accumulating-series.ts");
+  const narrativeScope = await import("../lib/narrative-update-scope.ts");
   const require = (specifier) => {
     if (specifier === "./live-data") return liveData;
     if (specifier === "./accumulating-series") return accumulatingSeries;
+    if (specifier === "./narrative-update-scope") return narrativeScope;
     if (specifier === "drizzle-orm") return { desc: (value) => value, eq: () => ({}), sql: () => ({}) };
     if (specifier === "../db") return { getDb: () => { throw new Error("DB not used in core test"); } };
     if (specifier === "../db/schema") return schemaStub;
@@ -1323,4 +1325,13 @@ test("la serie semanal de seguridad admite eventsWeek null aunque la vigente só
   assert.equal(validateLiveDataContract("safetyWeeklySeries.1", JSON.stringify(fila("S2", "2026-11-14", null)), vigente).valid, true);
   assert.equal(validateLiveDataContract("safetyWeeklySeries.0.eventsWeek", "null", vigente).valid, true);
   assert.equal(validateLiveDataContract("safetyWeeklySeries", JSON.stringify([fila("S2", "2026-11-14", "x")]), vigente).valid, false);
+});
+
+test("un reporte de Seguridad no fija el corte de la obra aunque su semana sea posterior", async () => {
+  // 04/12/2026: el reporte de la semana 23–28/11 movió el corte al 28/11 y el
+  // resumen comparó el ejecutado de octubre con el plan de noviembre.
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const informe = row({ historyId: 111, eventId: 111, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-10-31"), cutoff: "2026-10-31", eventCutoff: "2026-10-31", area: "planificacion", sourceName: "Informe_Ejecutivo_ARAYA_Octubre_Definitivo_v5.pptx" });
+  const seguridad = row({ historyId: 144, eventId: 144, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-11-28"), cutoff: "2026-11-28", eventCutoff: "2026-11-28", area: "seguridad", sourceName: "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.4  23-11-2026  al  28-11-2026 (comprimido).pdf" });
+  assert.equal(deriveEffectiveLiveDataSnapshot([informe, seguridad], true).values["projectSnapshot.declaredCutoff"], "2026-10-31");
 });

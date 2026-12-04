@@ -21,3 +21,14 @@ export function executiveSafetySummary(updates: LiveDataUpdate[], sourceName: st
   const update = updates.find((item) => item.key === "safetyMetrics");
   return update && Array.isArray(update.value) ? { metrics: update.value, cutoff: update.cutoff ?? "" } : null;
 }
+
+/**
+ * El corte de la obra (projectSnapshot.declaredCutoff) no lo fija un reporte
+ * de Seguridad: su fecha es la de su semana. El 04/12/2026 el reporte de la
+ * semana 23–28/11 lo movió al 28/11 y el resumen comparó el ejecutado de
+ * octubre con el plan de noviembre (desvío −22,4 pp en vez de −7,74).
+ */
+export function projectCutoffSourceAllowed(key: string, area: string | null | undefined, sourceName: string | null | undefined) {
+  if (key !== "projectSnapshot.declaredCutoff") return true;
+  return String(area ?? "") !== "seguridad" && !/seguridad/i.test(String(sourceName ?? ""));
+}

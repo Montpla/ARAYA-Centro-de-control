@@ -25,3 +25,11 @@ test("el resumen mensual no reemplaza semanas, pero los reportes semanales conse
   assert.equal(complementaryNarrativeUpdateAllowed("safetyWeeklySeries","Reporte semanal S4.pdf",[]),true);
   assert.equal(complementaryNarrativeUpdateAllowed("safetyFindings","Informe_Ejecutivo_Octubre.pptx",["safetyMetrics"]),true);
 });
+
+test("el corte de la obra no lo fija un reporte de Seguridad", async () => {
+  const { projectCutoffSourceAllowed } = await import("../lib/narrative-update-scope.ts");
+  assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "seguridad", "Reporte Semanal.pdf"), false);
+  assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "planificacion", "Reporte Semanal de Indicadores de Seguridad.pdf"), false);
+  assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "planificacion", "Informe_Ejecutivo_ARAYA_Noviembre.pptx"), true);
+  assert.equal(projectCutoffSourceAllowed("safetyMetrics", "seguridad", "Reporte Semanal.pdf"), true);
+});
