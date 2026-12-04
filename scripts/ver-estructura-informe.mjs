@@ -69,6 +69,27 @@ const extractPptxTables = (xml) => [...xml.matchAll(/<a:tbl>([\s\S]*?)<\/a:tbl>/
     .map((fila) => [...fila[1].matchAll(/<a:tc[\s>]([\s\S]*?)<\/a:tc>/g)].map((celda) => textoPlano(celda[1])))
     .filter((celdas) => celdas.some(Boolean)))
   .filter((filas) => filas.length > 1);
+// LECTOR=1: en vez de la estructura, el resultado del lector fijo
+// (lib/executive-report.ts) sobre el informe real: porcentajes, recuentos y
+// títulos de sección; de las secciones de finanzas sólo cuántos apartados.
+if (process.env.LECTOR === "1") {
+  const { readExecutiveReportFixed } = await import("../lib/fixed-office-readers.ts");
+  const lectura = await readExecutiveReportFixed({ bytes, extension: "pptx", sourceName: "Informe_Ejecutivo.pptx", sourceCurrency: "DOP", area: "obra" });
+  console.log(`\n=== Lector fijo sobre ${archivo.originalName} ===`);
+  console.log(`ok: ${lectura?.ok} · corte ${lectura?.cutoff || "—"}`);
+  console.log(`resumen: ${ocultarImportes(lectura?.summary ?? "")}`);
+  for (const aviso of lectura?.warnings ?? []) console.log(`aviso: ${ocultarImportes(aviso)}`);
+  for (const update of lectura?.updates ?? []) console.log(`  ${update.key} = ${typeof update.value === "number" && update.value >= 0 && update.value <= 100 ? update.value : "#"}`);
+  for (const seccion of lectura?.sections ?? []) {
+    const valores = JSON.parse(seccion.valueJson);
+    console.log(`  sección «${seccion.label}» · área ${seccion.suggestedArea} · ${valores.length} apartado(s)`);
+    if (seccion.suggestedArea === "finanzas") continue;
+    console.log(`     ${ocultarImportes(seccion.description).slice(0, 200)}`);
+    for (const valor of valores.slice(0, 40)) console.log(`     · ${ocultarImportes(valor.label)}: ${ocultarImportes(valor.value)}`.slice(0, 220));
+  }
+  process.exit(0);
+}
+
 const entradas = await readZipEntries(bytes, (name) => /^ppt\/(slides\/(_rels\/)?slide\d+\.xml(\.rels)?|charts\/chart\d+\.xml)$/.test(name));
 const texto = new Map(entradas.map((entrada) => [entrada.name, new TextDecoder().decode(entrada.data)]));
 const laminas = [...texto.keys()].filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))

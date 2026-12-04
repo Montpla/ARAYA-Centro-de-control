@@ -99,6 +99,7 @@ import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
 import { documentProfileAllowsKey, documentProfileFor } from "../../../lib/document-profiles";
 import type { PdfTextItem } from "../../../lib/safety-weekly-report";
 import { readWithFixedPdfReader } from "../../../lib/fixed-pdf-readers";
+import { mergeExecutiveReport, readExecutiveReportFixed } from "../../../lib/fixed-office-readers";
 import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
@@ -1559,7 +1560,16 @@ export async function POST(request: Request) {
     // Relectura sin posiciones de texto: se pide al circuito de GitHub que lo
     // lea con el lector fijo (scripts/lector-fijo-pdf.mjs).
     if (lecturaFija && !pdfTextItems) triggerUploadVerification(id);
-    const deterministicExtraction: Awaited<ReturnType<typeof extractStructuredUpdates>> = lecturaFija ?? await extractStructuredUpdates(bytes, extension, {
+    // El Informe Ejecutivo (.pptx) tiene lector fijo propio, que el Worker
+    // ejecuta en la misma subida (lib/fixed-office-readers.ts).
+    const lecturaInforme = lecturaFija ? null : await readExecutiveReportFixed({
+      bytes,
+      extension,
+      sourceName: candidate.name,
+      sourceCurrency: sourceCurrency === "USD" ? "USD" : "DOP",
+      area: classification.area,
+    });
+    const lecturaDirecta: Awaited<ReturnType<typeof extractStructuredUpdates>> = lecturaFija ?? await extractStructuredUpdates(bytes, extension, {
       sourceFileId: id,
       area: classification.area,
       cutoff: effectiveCutoff,
@@ -1580,6 +1590,7 @@ export async function POST(request: Request) {
         currentLiveData.values,
       ),
     });
+    const deterministicExtraction = lecturaInforme ? mergeExecutiveReport(lecturaDirecta, lecturaInforme) : lecturaDirecta;
     let extraction: Awaited<ReturnType<typeof extractDocumentWithAI>> = {
       ...deterministicExtraction,
       updateConfidences: deterministicExtraction.updates.map(() => 1),
@@ -1632,6 +1643,11 @@ export async function POST(request: Request) {
     // Un lector fijo cubre el documento entero: no se completa con IA, ni
     // cuando se niega a publicar porque el documento no cuadra consigo mismo.
     if (lecturaFija) aiDocuments = [];
+    // Igual con el Informe Ejecutivo: sus tablas entran como secciones.
+    if (lecturaInforme) {
+      aiDocuments = [];
+      extraction = { ...extraction, unmappedCandidates: lecturaInforme.sections };
+    }
     const extensionesNarrativas = new Set(["ppt", "pptx", "doc", "docx", "pdf", "jpg", "jpeg", "png"]);
     // Un .xlsx/.csv estructurado puede no coincidir con ninguna plantilla
     // conocida de extractStructuredUpdates (lib/ingestion.ts) y devolver cero

@@ -47,10 +47,10 @@ página. Las tablas largas vienen partidas en dos tablas con la misma cabecera.
   «Seguridad y Salud en el Trabajo — Resumen», «Seguridad mensual · 2026-10»)
   y `projectSnapshot.{currency,deviationPoints,lastUpdated}`.
 
-Hoy la lectura directa del .pptx (`lib/ingestion.ts`) saca la matriz edificio ×
+La lectura directa del .pptx (`lib/ingestion.ts`) saca la matriz edificio ×
 capítulo, las tarjetas de Seguridad, las ventas y la Curva S
-(`lib/pptx-curva-s.ts`); el resto lo completaba la lectura con IA, que es lo
-que el lector fijo debe sustituir. Recordatorio de precedencia
+(`lib/pptx-curva-s.ts`); el resto lo completaba la lectura con IA y desde el
+04/12/2026 lo lee el lector fijo (`lib/executive-report.ts`), sin IA. Recordatorio de precedencia
 (`reglas-de-prioridad.md`): el ejecutado de la curva y el avance global mandan
 del Excel de la curva; edificios, oficios y urbanismo, de la cubicación. El
 informe sólo los fija cuando esos archivos no existen para el mes.

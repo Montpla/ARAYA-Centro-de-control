@@ -84,13 +84,14 @@ jobs:
           npm ci --no-audit --no-fund
           node scripts/auditar-flujo-cargas.mjs
       - name: Estructura del Informe Ejecutivo (importes ocultos)
-        if: ${{ inputs.detalle == 'informe' }}
+        if: ${{ inputs.detalle == 'informe' || inputs.detalle == 'informe-lector' }}
         env:
           DEPLOY_VERIFY_EMAIL: ${{ secrets.DEPLOY_VERIFY_EMAIL }}
           DEPLOY_VERIFY_PIN: ${{ secrets.DEPLOY_VERIFY_PIN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FILTRO: ${{ inputs.plan }}
+          LECTOR: ${{ inputs.detalle == 'informe-lector' && '1' || '0' }}
         run: |
           npm ci --no-audit --no-fund >/dev/null
           node scripts/ver-estructura-informe.mjs
