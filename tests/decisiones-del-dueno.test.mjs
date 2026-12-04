@@ -32,3 +32,15 @@ test("Claude decide los conflictos con las reglas y aprende las decisiones del d
   assert.match(reglas, /## Decisiones del dueño/);
   assert.match(reglas, /lib\/source-precedence\.ts/);
 });
+
+test("con la clave del dueño el arreglo automático se fusiona solo y Claude no la recibe", async () => {
+  const { readFile: leer } = await import("node:fs/promises");
+  const flujo = await leer(".github/workflows/verificar-carga.yml", "utf8");
+  // La CI lanzada a mano no vale para la regla de main (#285 y #303).
+  assert.match(flujo, /GH_TOKEN="\$AUTOMERGE_TOKEN" gh pr reopen "\$PR"/);
+  assert.match(flujo, /--event "\$EVENTO"/);
+  assert.match(flujo, /GH_TOKEN="\$\{AUTOMERGE_TOKEN:-\$GH_TOKEN\}" gh pr merge "\$PR" --squash/);
+  // La clave sólo existe en el paso de fusión, no en el de Claude.
+  assert.equal((flujo.match(/secrets\.AUTOMERGE_TOKEN/g) ?? []).length, 1);
+  assert.doesNotMatch(flujo, /github_token: \$\{\{ secrets\.AUTOMERGE_TOKEN/);
+});

@@ -54,6 +54,8 @@ const OPTIONAL_OBJECT_FIELDS: Record<string, Record<string, unknown>> = {
     reprogrammedBuildingsProgress: 0,
     reprogrammedUrbanismProgress: 0,
     originalDocumentProgress: 0,
+    // Total ponderado de la cubicación del mes: base del avance provisional.
+    cubicacionProgress: 0,
   },
   "urbanismAreas.*": {
     mapCoordinates: {

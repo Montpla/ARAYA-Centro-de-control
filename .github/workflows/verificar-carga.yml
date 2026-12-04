@@ -205,6 +205,10 @@ jobs:
         env:
           PR: ${{ steps.decision.outputs.pr }}
           RESUMEN: ${{ steps.decision.outputs.resumen }}
+          # Clave del dueño (opcional) sólo para este paso: con ella la CI
+          # corre como comprobación del propio PR, que es la única que acepta
+          # la regla de main. Claude no la recibe.
+          AUTOMERGE_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
         run: |
           set -euo pipefail
           git fetch origin main
@@ -227,19 +231,32 @@ jobs:
             # workflow no la lanza solo: se lanza sobre su rama y se espera.
             CABEZA=$(gh pr view "$PR" --json headRefName,headRefOid -q '.headRefName + " " + .headRefOid')
             RAMA_PR=${CABEZA% *}; SHA_PR=${CABEZA#* }
-            gh workflow run ci.yml --ref "$RAMA_PR"
+            INICIO_CI=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            if [ -n "${AUTOMERGE_TOKEN:-}" ]; then
+              # La CI lanzada a mano no cuenta para la regla de main (pasó con
+              # los PR #285 y #303: en verde y sin poder fusionar). Reabrir el
+              # PR con la clave del dueño hace que GitHub la lance como
+              # comprobación del propio PR.
+              GH_TOKEN="$AUTOMERGE_TOKEN" gh pr close "$PR"
+              GH_TOKEN="$AUTOMERGE_TOKEN" gh pr reopen "$PR"
+              EVENTO=pull_request
+            else
+              gh workflow run ci.yml --ref "$RAMA_PR"
+              EVENTO=workflow_dispatch
+            fi
             CI_OK=0
             for i in $(seq 1 60); do
               sleep 20
-              CI=$(gh run list --workflow ci.yml --branch "$RAMA_PR" --limit 5 --json headSha,status,conclusion \
-                --jq "[.[] | select(.headSha == \"$SHA_PR\")][0] // empty")
+              CI=$(gh run list --workflow ci.yml --branch "$RAMA_PR" --event "$EVENTO" --limit 5 --json headSha,status,conclusion,createdAt \
+                --jq "[.[] | select(.headSha == \"$SHA_PR\" and .createdAt >= \"$INICIO_CI\")][0] // empty")
               [ -z "$CI" ] && continue
               [ "$(echo "$CI" | jq -r .status)" != "completed" ] && continue
               if [ "$(echo "$CI" | jq -r .conclusion)" = "success" ]; then CI_OK=1; fi
               break
             done
             if [ "$CI_OK" != "1" ]; then echo "La CI del PR #$PR no terminó en verde"; exit 1; fi
-            gh pr merge "$PR" --squash --delete-branch
+            INICIO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            GH_TOKEN="${AUTOMERGE_TOKEN:-$GH_TOKEN}" gh pr merge "$PR" --squash --delete-branch
             echo "como=el PR #$PR" >> "$GITHUB_OUTPUT"
           elif git ls-remote --exit-code origin "refs/heads/$RAMA" >/dev/null; then
             # Sin permiso para PR: misma comprobación y fusión directa en main.
@@ -251,6 +268,7 @@ jobs:
             # pruebas revisan el código compilado de la web).
             npm test
             git commit -m "Arreglo automático de la carga $FILE_ID"$'\n\n'"$RESUMEN"$'\n\n'"Rama: $RAMA"
+            INICIO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             git push origin HEAD:main
             git push origin --delete "$RAMA" || true
             echo "como=la rama $RAMA fusionada directamente en main ($(git rev-parse --short HEAD))" >> "$GITHUB_OUTPUT"
@@ -259,8 +277,11 @@ jobs:
           fi
           # Una fusión hecha con el token del workflow no dispara deploy.yml por
           # sí sola: se lanza a mano y se espera a que termine bien.
-          INICIO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run deploy.yml --ref main
+          # Con la clave del dueño la fusión sí lo dispara: sólo se espera
+          # (INICIO se fijó justo antes de fusionar).
+          if [ -z "${AUTOMERGE_TOKEN:-}" ]; then
+            gh workflow run deploy.yml --ref main
+          fi
           DESPLEGADO=0
           for i in $(seq 1 60); do
             sleep 20
