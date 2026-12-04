@@ -51,3 +51,9 @@ test("el volcado del Informe Ejecutivo sólo imprime textos pasados por ocultarI
   assert.deepEqual(sinOcultar, []);
   assert.match(fuente, /ocultos\)/);
 });
+
+test("el volcado del Informe Ejecutivo funciona con un archivo local", () => {
+  const salida = execFileSync("node", ["scripts/ver-estructura-informe.mjs"], { encoding: "utf8", env: { ...process.env, ARCHIVO_LOCAL: "tests/fixtures/informe-cubicacion.pptx" } });
+  assert.match(salida, /--- lámina 1 ---/);
+  assert.match(salida, /Edif\. 3 \| 100% \| 100% \| 34\.7%/);
+});
