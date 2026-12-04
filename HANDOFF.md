@@ -85,6 +85,11 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
   y hubo que borrar el registro de una ejecución). Para saber qué publicación
   aporta a cada sección: `comprobar-cargas.yml` con `detalle=secciones`
   (`plan=<parte del título>` opcional); no imprime valores.
+- **Aviso sobre gráficos de flujo** (PR #321): en el primer volcado del
+  Informe Ejecutivo la serie «Real» de dos gráficos en millones salió sin
+  ocultar (su nombre no lleva ninguna palabra de dinero); se borró el registro
+  de esa ejecución. Ahora un gráfico sólo enseña valores si todo su contexto
+  (título, series, título y subtítulo de la lámina) es de porcentajes.
 - Datos que la oficina debería revisar (el panel publica lo que dice el
   documento): las horas pasan de 48–64 por semana a 13.800 a partir del
   reporte de noviembre S3; varios reportes repiten accidentes en la S1 del mes
@@ -94,8 +99,19 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
 
 **Pendiente del plan, por orden:**
 
-1. Lector fijo del Informe Ejecutivo (mismo método: volcar posiciones o
-   tablas de un informe real y escribir el lector contra ellas).
+1. Lector fijo del Informe Ejecutivo. **Empezado (04/12/2026):** la
+   estructura real del informe de octubre está en
+   `.github/claude/informe-ejecutivo-estructura.md` (láminas, tablas y
+   gráficos, sin importes) y se vuelve a sacar con `comprobar-cargas.yml` →
+   `detalle=informe` (`scripts/ver-estructura-informe.mjs`; todo número pasa
+   por `scripts/ocultar-importes.mjs`; también funciona en local con
+   `ARCHIVO_LOCAL=archivo.pptx`). Falta escribir el lector: reconocer cada
+   bloque por el título de su lámina, leer gráficos y tablas sin IA,
+   autocomprobarlo (el avance del resumen debe coincidir con el último punto
+   del «Ejecutado Real» de la Curva S y con la tabla de la lámina de la curva;
+   26 edificios en la matriz) y darle su ficha en `lib/document-profiles.ts`.
+   Como el .pptx es un ZIP con XML, el Worker puede leerlo al subirlo sin
+   pasar por GitHub Actions.
 2. Ampliar las fichas al Informe Ejecutivo, Excel maestro de gráficos y
    Project cuando su conjunto de datos esté cerrado.
 3. Juego de archivos reales (con importes ocultos) como prueba de regresión
