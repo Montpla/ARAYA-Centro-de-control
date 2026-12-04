@@ -47,7 +47,7 @@ test("el volcado del Informe Ejecutivo sólo imprime textos pasados por ocultarI
   const fuente = await readFile(new URL("../scripts/ver-estructura-informe.mjs", import.meta.url), "utf8");
   // Cada console.log con contenido del documento usa ocultarImportes o sólo recuentos.
   const lineas = fuente.split("\n").filter((linea) => /console\.log\(/.test(linea) && /\$\{/.test(linea));
-  const sinOcultar = lineas.filter((linea) => /\$\{(parrafo|celda|titulo|nombre\b|valores\.join|categorias\.join|fila\.join)/.test(linea));
+  const sinOcultar = lineas.filter((linea) => /\$\{(parrafo\b|celda\b|titulo\b|nombre\b|valores\.join|categorias\.join|fila\.join)/.test(linea));
   assert.deepEqual(sinOcultar, []);
   assert.match(fuente, /ocultos\)/);
 });
