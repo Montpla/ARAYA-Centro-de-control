@@ -99,19 +99,33 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
 
 **Pendiente del plan, por orden:**
 
-1. Lector fijo del Informe Ejecutivo. **Empezado (04/12/2026):** la
-   estructura real del informe de octubre está en
-   `.github/claude/informe-ejecutivo-estructura.md` (láminas, tablas y
-   gráficos, sin importes) y se vuelve a sacar con `comprobar-cargas.yml` →
-   `detalle=informe` (`scripts/ver-estructura-informe.mjs`; todo número pasa
-   por `scripts/ocultar-importes.mjs`; también funciona en local con
-   `ARCHIVO_LOCAL=archivo.pptx`). Falta escribir el lector: reconocer cada
-   bloque por el título de su lámina, leer gráficos y tablas sin IA,
-   autocomprobarlo (el avance del resumen debe coincidir con el último punto
-   del «Ejecutado Real» de la Curva S y con la tabla de la lámina de la curva;
-   26 edificios en la matriz) y darle su ficha en `lib/document-profiles.ts`.
-   Como el .pptx es un ZIP con XML, el Worker puede leerlo al subirlo sin
-   pasar por GitHub Actions.
+1. ~~Lector fijo del Informe Ejecutivo~~ **Hecho (04/12/2026, PR #323 y
+   #324).** `lib/executive-report.ts` reconoce cada bloque del .pptx por el
+   título de su lámina y lee tarjetas, tablas y gráficos sin IA;
+   `lib/fixed-office-readers.ts` lo convierte en claves y secciones y lo une
+   con la lectura directa (matriz, Curva S, Seguridad, ventas). El Worker lo
+   ejecuta en la misma subida (un .pptx es un ZIP con XML; no hace falta
+   GitHub Actions) y la IA ya no completa el informe. Publica
+   `projectSnapshot.{overallProgress,plannedProgress,urbanismProgress,activeBuildingsProgress}`,
+   `urbanismReportAreas.<capítulo>.progress`, `constructionDisciplines.<capítulo>.progress`
+   y siete secciones (frentes de urbanismo atrasados, avance por calle,
+   terrazas, proyectos, ruta crítica, materiales con orden vencida y
+   retenciones por contratista, esta última en Finanzas). Las reglas de
+   prioridad no cambian: la cubicación y el Excel de la curva mandan sobre el
+   informe en el mismo mes. Se autocomprueba (el avance del resumen con el
+   último punto de la Curva S y con su tabla, cada capítulo de urbanismo en
+   sus dos gráficos, los materiales vencidos con su tabla, las retenciones
+   con su total); si no cuadra no publica nada («Autocomprobación fallida en
+   el Informe Ejecutivo…»). Probado contra el informe real de octubre con
+   `comprobar-cargas.yml` → `detalle=informe-lector` (sólo porcentajes y
+   recuentos) y releído en producción: revisión 173, 8 secciones, ninguna
+   cifra del panel movida. Estructura del informe:
+   `.github/claude/informe-ejecutivo-estructura.md`; volcado con
+   `detalle=informe` (importes ocultos). Prueba: un informe con la estructura
+   real y cifras inventadas (`tests/fixtures/crear-informe-ejecutivo.py`).
+   **No cubre todavía:** los flujos (láminas en RD$ millones, los fija el
+   Excel del flujo reprogramado), el avance por edificio del gráfico (lo fija
+   la matriz y la cubicación) ni `projectSnapshot.declaredCutoff`.
 2. Ampliar las fichas al Informe Ejecutivo, Excel maestro de gráficos y
    Project cuando su conjunto de datos esté cerrado.
 3. Juego de archivos reales (con importes ocultos) como prueba de regresión

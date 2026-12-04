@@ -61,6 +61,10 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
 - `lib/document-profiles.ts` — **ficha de cada tipo de archivo recurrente**: cómo se
   reconoce y qué datos puede escribir. Un archivo no publica nada fuera de su ficha.
   Al añadir un lector o un dato nuevo a un tipo con ficha, amplía la ficha y su prueba.
+- `lib/fixed-office-readers.ts`, `lib/executive-report.ts` — **lector fijo del Informe
+  Ejecutivo** (.pptx, sin IA, en la misma subida): bloques reconocidos por el título de la
+  lámina y autocomprobación con las cifras que el informe repite. Mapa del documento en
+  `.github/claude/informe-ejecutivo-estructura.md`.
 - `lib/fixed-pdf-readers.ts`, `lib/safety-weekly-report.ts`, `scripts/lector-fijo-pdf.mjs` —
   **lector fijo (sin IA) del reporte semanal de Seguridad**. pdf.js saca las posiciones
   del texto en GitHub Actions (`verificar-carga.yml`) y el Worker lo relee con ellas; se
