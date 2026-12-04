@@ -1,5 +1,8 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { ACCUMULATING_SERIES_KEYS, mergeAccumulatingSeries, type SeriesCandidate } from "./accumulating-series";
+import { projectCutoffSourceAllowed } from "./narrative-update-scope";
+import { applyAccumulatingSections, type SectionPublication } from "./accumulating-sections";
 import { liveDataEvents, liveDataHistory, uploadedFiles } from "../db/schema";
 import {
   LiveDataMap,
@@ -229,6 +232,9 @@ export function deriveEffectiveLiveDataSnapshot(
       eventProtected.set(row.eventId, true);
     }
     if (!sourceIsActive(row)) continue;
+    // Un reporte de Seguridad publicado antes de esta regla pudo fijar el
+    // corte de la obra; no cuenta (ver projectCutoffSourceAllowed).
+    if (!projectCutoffSourceAllowed(row.key, row.linkedFileArea || row.area, row.sourceName)) continue;
     if (normalizedCutoff(row)) {
       const current = bestDatedByKey.get(row.key);
       if (!current || compareEffectiveRevision(row, current) > 0) bestDatedByKey.set(row.key, row);
@@ -566,12 +572,70 @@ async function readLatestPublishedEvents() {
   }));
 }
 
+// Todas las publicaciones vigentes (de archivos activos) de las series que
+// acumulan una fila por reporte; ver lib/accumulating-series.ts.
+async function readAccumulatingSeriesRows(): Promise<Array<SeriesCandidate & { key: string }>> {
+  const db = getDb();
+  return db.all<SeriesCandidate & { key: string }>(sql`
+    SELECT h.key AS key, h.value_json AS valueJson, h.event_id AS eventId, h.id AS historyId,
+      COALESCE(NULLIF(h.cutoff, ''), e.cutoff) AS cutoff
+    FROM live_data_history h
+    INNER JOIN live_data_events e ON e.id = h.event_id
+    LEFT JOIN uploaded_files f ON f.id = h.source_file_id
+    WHERE e.status = 'published'
+      AND h.key IN (${sql.join(ACCUMULATING_SERIES_KEYS.map((key) => sql`${key}`), sql`, `)})
+      AND (
+        h.source_file_id = ''
+        OR f.id IS NULL
+        OR (f.deleted_at = '' AND f.superseded_by_file_id = '')
+      )
+  `);
+}
+
+// Todas las publicaciones vigentes de secciones descubiertas; ver
+// lib/accumulating-sections.ts.
+async function readSectionPublications(): Promise<SectionPublication[]> {
+  const db = getDb();
+  return db.all<SectionPublication>(sql`
+    SELECT h.key AS key, h.value_json AS valueJson, h.event_id AS eventId, h.id AS historyId,
+      COALESCE(NULLIF(h.cutoff, ''), e.cutoff) AS cutoff
+    FROM live_data_history h
+    INNER JOIN live_data_events e ON e.id = h.event_id
+    LEFT JOIN uploaded_files f ON f.id = h.source_file_id
+    WHERE e.status = 'published'
+      AND (h.key = 'discoveredSections' OR h.key LIKE 'discoveredSections.%')
+      AND (
+        h.source_file_id = ''
+        OR f.id IS NULL
+        OR (f.deleted_at = '' AND f.superseded_by_file_id = '')
+      )
+  `);
+}
+
+export function applyAccumulatingSeries(
+  snapshot: EffectiveLiveDataSnapshot,
+  seriesRows: Array<SeriesCandidate & { key: string }>,
+) {
+  for (const key of ACCUMULATING_SERIES_KEYS) {
+    if (!(key in snapshot.values)) continue;
+    const merged = mergeAccumulatingSeries(seriesRows.filter((row) => row.key === key));
+    if (!merged) continue;
+    snapshot.values[key] = merged as LiveDataValue;
+    const point = snapshot.points.find((entry) => entry.key === key);
+    if (point) point.valueJson = JSON.stringify(merged);
+  }
+  return snapshot;
+}
+
 export async function readEffectiveLiveData(financeAccess: boolean) {
-  const [rows, events] = await Promise.all([
+  const [rows, events, seriesRows, sectionRows] = await Promise.all([
     readEffectivePublishedRows(),
     readLatestPublishedEvents(),
+    readAccumulatingSeriesRows(),
+    readSectionPublications(),
   ]);
-  const snapshot = deriveEffectiveLiveDataSnapshot(rows, financeAccess);
+  const snapshot = applyAccumulatingSeries(deriveEffectiveLiveDataSnapshot(rows, financeAccess), seriesRows);
+  applyAccumulatingSections(snapshot.values, snapshot.points, sectionRows);
   const latestEvent = selectLatestVisiblePublishedEvent(events, financeAccess) ?? snapshot.latestEvent;
   return {
     ...snapshot,

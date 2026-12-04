@@ -848,3 +848,27 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
   assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"seguridad"}'}),true);
   assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"finanzas"}'}),false);
 });
+
+test("la serie semanal de Seguridad admite semanas anteriores al corte vigente", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
+  assert.match(route, /if \(\(ACCUMULATING_SERIES_KEYS as readonly string\[\]\)\.includes\(update\.key\)\) return false;/);
+});
+
+test("la publicación no bloquea una semana anterior de la serie semanal", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const publish = await readFile(new URL("../lib/publish-live-data.ts", import.meta.url), "utf8");
+  assert.match(publish, /if \(\(ACCUMULATING_SERIES_KEYS as readonly string\[\]\)\.includes\(update\.key\)\) return false;/);
+  const verification = await readFile(new URL("../lib/post-publish-verification.ts", import.meta.url), "utf8");
+  assert.match(verification, /accumulatingSeriesIssue\(update, snapshot\.values\[update\.key\]\)/);
+});
+
+test("una sección del mismo nombre de una semana anterior también se publica (se acumula)", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
+  assert.match(route, /if \(\/\^discoveredSections\\\.\\d\+\$\/\.test\(update\.key\)\) return false;/);
+  const publish = await readFile(new URL("../lib/publish-live-data.ts", import.meta.url), "utf8");
+  assert.match(publish, /if \(\/\^discoveredSections\\\.\\d\+\$\/\.test\(update\.key\)\) return false;/);
+  const verification = await readFile(new URL("../lib/post-publish-verification.ts", import.meta.url), "utf8");
+  assert.match(verification, /accumulatingSectionIssue\(update,/);
+});

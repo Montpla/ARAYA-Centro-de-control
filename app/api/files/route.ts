@@ -51,6 +51,7 @@ import {
 import {
   partitionChangedLiveUpdates,
   dynamicSectionSlotId,
+  canonicalSectionTitle,
   planDynamicSectionSlots,
   resolveNormalizedUpdateConfidences,
 } from "../../../lib/ingestion-change-set";
@@ -94,7 +95,8 @@ import { assertLiveDataContracts, getContractRootsSnapshot, selectContractSafeUp
 import { normalizeLiveDataUpdates, publishLiveDataUpdates } from "../../../lib/publish-live-data";
 import { publicationKeyConflict } from "../../../lib/live-data-publication-recovery";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
-import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate } from "../../../lib/narrative-update-scope";
+import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
+import { complementaryNarrativeUpdateAllowed, executiveSafetySummary, prepareNarrativeUpdate, projectCutoffSourceAllowed } from "../../../lib/narrative-update-scope";
 import { resolveSpatialIdentityUpdates } from "../../../lib/spatial-identity-upsert";
 import { nothingExtractedMessage } from "../../../lib/upload-messages";
 import { triggerMppConversion } from "../../../lib/mpp-conversion-trigger";
@@ -1874,7 +1876,9 @@ export async function POST(request: Request) {
             value: buildDynamicSectionBlock({
               id: dynamicSectionSlotId(id, slot),
               existingId: slot.existingId,
-              title: candidato.label,
+              // Un bloque recurrente («Tema», «Charlas SST»…) lleva siempre
+              // el mismo título y actualiza la misma sección.
+              title: canonicalSectionTitle(candidato.label),
               description: candidato.description,
               area: candidateArea,
               evidence: candidato.evidence,
@@ -1924,6 +1928,10 @@ export async function POST(request: Request) {
       : { normalized: [], descartadas: 0 };
     // Se resuelve el choque lista/fila (y los duplicados) antes de seguir, para
     // que nunca llegue a la publicación desde la ingesta automática.
+    // Un reporte de Seguridad no fija el corte de la obra (ver
+    // projectCutoffSourceAllowed en lib/narrative-update-scope.ts).
+    normalizacion.normalized = normalizacion.normalized
+      .filter((update) => projectCutoffSourceAllowed(update.key, resolvedArea, candidate.name));
     const sinChoques = resolvePublicationKeyConflicts(normalizacion.normalized);
     const extractedUpdates = sinChoques.resueltas;
     const extractedUpdateConfidences = resolveNormalizedUpdateConfidences(
@@ -2227,6 +2235,12 @@ export async function POST(request: Request) {
     );
     const staleCutoffKeys = normalizedUpdates
       .filter((update) => {
+        // Una serie que acumula una fila por reporte admite semanas anteriores:
+        // el valor vigente las une por corte (lib/accumulating-series.ts).
+        if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
+        // Una sección con el mismo nombre acumula lo que trae cada archivo,
+        // también de una semana anterior (lib/accumulating-sections.ts).
+        if (/^discoveredSections\.\d+$/.test(update.key)) return false;
         const published = publishedCutoffs.get(update.key);
         return published !== undefined && isCutoffOlder(update.cutoff, published);
       })
@@ -2455,6 +2469,9 @@ export async function POST(request: Request) {
       await db.insert(unmappedFieldCandidates).values(
         extraction.unmappedCandidates.map((candidate, index) => {
           const materialized = materializedDynamicKeys.has(seccionesDescubiertas[index]?.key ?? "");
+          // Una semana anterior no pisa la sección que ya actualizó otra
+          // posterior: no queda pendiente, queda superada.
+          const superseded = !materialized && staleCutoffKeySet.has(seccionesDescubiertas[index]?.key ?? "");
           return {
             id: crypto.randomUUID(),
             fileId: id,
@@ -2464,13 +2481,15 @@ export async function POST(request: Request) {
             suggestedArea: candidate.suggestedArea,
             evidence: candidate.evidence,
             confidence: candidate.confidence,
-            status: materialized ? "adaptado" : "pendiente",
+            status: materialized ? "adaptado" : superseded ? "superado" : "pendiente",
             reviewedByEmail: materialized ? user.email : "",
             reviewedByName: materialized ? user.displayName : "",
             reviewedAt: materialized ? proposalsUpdatedAt : "",
             reviewNote: materialized
               ? "Convertido automáticamente en una sección visual trazable durante la ingesta."
-              : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
+              : superseded
+                ? "Una semana posterior ya actualizó esta sección; el dato se conserva en el original."
+                : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
           };
         }),
       ).catch(() => undefined);

@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 25/11/2026
+Actualizado: 04/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -8,6 +8,81 @@ Zona horaria del usuario: Europe/Madrid
 > sección, que es el estado canónico vigente y **sustituye a todas las
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
+
+## Secciones descubiertas y cubicación de noviembre (04/12/2026, tarde)
+
+- **Secciones con el mismo nombre se acumulan** (decisión del dueño: «añade lo
+  nuevo que haya en ese nuevo archivo en esa misma sección»). El valor vigente
+  de cada sección une todas sus publicaciones de archivos activos
+  (`lib/accumulating-sections.ts`, aplicado en `readEffectiveLiveData`):
+  primero lo más reciente, cada apartado con la fecha de su corte, sin repetir
+  textos. Una sección de una semana anterior ya no se descarta (route y
+  publish-live-data) y la verificación posterior comprueba que lo publicado
+  está en la sección acumulada.
+- **Nombres distintos del mismo bloque** («Tema», «Charlas SST»…) comparten
+  identidad y título fijo (`canonicalSectionTitle` en
+  `lib/ingestion-change-set.ts`): «Charlas de seguridad (SST)», «Actos
+  seguros», «Actos inseguros», «Condiciones inseguras». El panel muestra una
+  sola sección por concepto (`dedupeDiscoveredSections`). Para añadir otro
+  alias, ampliar `RECURRING_SECTION_TITLES`.
+- `ver-seccion-descubierta.yml` combina ahora la raíz y los huecos
+  `discoveredSections.N` (antes sólo veía la raíz y parecía que no se creaban).
+- Estado: 12 huecos; Charlas de seguridad acumula 4 cortes (agosto, 14, 21 y
+  28/11) y Actos seguros 2. PR #309.
+- **Cubicacion_12_Araya_Nov.xlsx** (subida 04/12 15:37, revisión 150):
+  edificios, oficios y urbanismo a 30/11 (urbanismo 37,59 %); su total
+  ponderado (44,99 %) sólo se cita. El avance global sigue en 32,06 % (Excel de
+  la curva de octubre) hasta que llegue el **Excel de la curva de noviembre**.
+- 59/59 documentos resueltos, 0 pendientes, 0 propuestas, 0 discrepancias.
+
+## Actualización del 04/12/2026 (manda sobre el bloque del 25/11 en lo que toque)
+
+Reportes de Seguridad de noviembre subidos el 04/12: semanas 2 (09–14/11),
+3 (16–21/11) y 4 (23–28/11), cada una con su original y su copia comprimida.
+Todos integrados: **58/58 documentos resueltos, 0 pendientes de revisión**,
+0 propuestas y 0 discrepancias. Revisión 147.
+
+- **Seguridad vigente:** foto de la Semana 4 (23–28/11): 254 personas, 13.800
+  horas-persona, 0 accidentes. Serie semanal con **12 semanas** (julio a
+  noviembre).
+- **Resumen:** sigue en avance 32,06 %, plan 39,80 %, desvío −7,74 pp (corte
+  31/10/2026).
+
+Fallos encontrados y corregidos (PR #304–#307, todos con pruebas; 581 en total):
+
+1. **La serie semanal se quedaba con una sola semana** cuando la lectura
+   asistida devolvía sólo la fila del reporte. Ahora el valor vigente de
+   `safetyWeeklySeries` es la **unión de las filas de todos los reportes
+   activos** (`lib/accumulating-series.ts`, aplicada en
+   `readEffectiveLiveData`): una fila por corte; para cada semana manda la fila
+   del reporte de esa misma semana, y si no la hay, la copia más reciente. Esto
+   recuperó sin reprocesar las 9 semanas que se habían perdido.
+2. **Semanas anteriores rechazadas** por «corte anterior al ya publicado» (en
+   `route.ts` y en `publish-live-data.ts`): la serie queda exenta; la
+   verificación posterior comprueba que la fila de la semana del reporte está
+   en la serie vigente (`accumulatingSeriesIssue`).
+3. **Filas que «no encajaban en el contrato»:** `normalizeSafetyWeeklyRow`
+   (en `prepareNarrativeUpdate`) deja sólo los campos del contrato, pasa cifras
+   en texto a número (13,800 / 13.800 = miles) y usa null para «no consta»; el
+   contrato admite null en esas cifras (incluye el arreglo automático #303).
+4. **Un reporte de Seguridad movió el corte de la obra al 28/11** y el resumen
+   marcó −22,4 pp. `projectCutoffSourceAllowed` impide que un archivo de
+   Seguridad fije `projectSnapshot.declaredCutoff`, al publicar y al calcular
+   el dato vigente (corrigió producción sin reprocesar).
+5. **PDF grande sin comprimir:** con tres PDF grandes seguidos, GitHub canceló
+   la ejecución en espera de la Semana 3. `comprimir-pdf.yml` barre ahora los
+   demás PDF grandes pendientes al terminar con el suyo.
+
+Notas para quien siga:
+
+- Un PR abierto por el arreglo automático (p. ej. #303) puede no fusionarse
+  porque la comprobación «verificar» no viene del propio PR; se incorpora su
+  cambio en un PR propio y se cierra el automático.
+- A vigilar en los datos de origen (no es un fallo del programa): las horas
+  semanales de julio–octubre valen 48–49 y la Semana 2 de noviembre 64,
+  frente a 13.800 en las semanas 3 y 4; y la Semana 3 trae las mismas cifras
+  que la 4. Conviene que la oficina confirme esos reportes.
+- `detalle=seguridad` lista ahora la serie semanal completa.
 
 ## Estado canónico para continuar con otro asistente (25/11/2026)
 

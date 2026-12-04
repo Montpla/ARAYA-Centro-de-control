@@ -59,6 +59,14 @@ for (const clave of claves.filter((k) => /^safety|personal|workers|trabajador|pl
   console.log(`   ← ${origen(clave)}`);
 }
 
+const serie = values.safetyWeeklySeries;
+if (Array.isArray(serie)) {
+  console.log(`\n=== Serie semanal de Seguridad (${serie.length} semanas) ===`);
+  for (const fila of serie) {
+    console.log(`${fila.cutoff ?? "?"} · ${fila.week ?? ""} · personal ${fila.personnel ?? "—"} · horas ${fila.hoursWeek ?? "—"} · observaciones ${fila.observationsWeek ?? "—"} · accidentes semana ${fila.eventsWeek ?? "—"}`);
+  }
+}
+
 console.log("\n=== Curva S (monthlyPlan) por mes ===");
 // Los valores vivos son planos («monthlyPlan.16.actual»); se agrupan por mes.
 const meses = new Map();

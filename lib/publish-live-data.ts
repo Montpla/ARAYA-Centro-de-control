@@ -23,6 +23,7 @@ import {
   requiresFinanceAccessForDocument,
 } from "./live-data";
 import { assertLiveDataContracts } from "./live-data-contract";
+import { ACCUMULATING_SERIES_KEYS } from "./accumulating-series";
 import { verifyPublishedLiveData } from "./post-publish-verification";
 
 const MAX_UPDATES = 250;
@@ -395,6 +396,10 @@ export async function publishLiveDataUpdates(input: {
   // agosto mientras archivos más nuevos ya habían publicado la del 31.
   const cutoffRegression = input.normalized.find((update) => {
     if (update.sourceName === "Actualización manual") return false;
+    // La serie semanal acumula una fila por reporte: una semana anterior
+    // también entra (lib/accumulating-series.ts).
+    if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
+    if (/^discoveredSections\.\d+$/.test(update.key)) return false;
     const existing = pointSnapshots.get(update.key);
     return existing ? isCutoffOlder(update.cutoff, existing.cutoff) : false;
   });

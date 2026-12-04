@@ -105,8 +105,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function sectionIdentity(title: string, area: string) {
-  return `${area}|${title}`
+// Bloques que los reportes semanales repiten con nombres distintos. Todos los
+// nombres de un concepto actualizan la misma sección, con un título fijo:
+// el 04/12/2026 las charlas de seguridad salían tres veces («Tema», «Tema» y
+// «Charlas SST») y «Actos seguros» dos.
+const RECURRING_SECTION_TITLES: Array<{ pattern: RegExp; title: string }> = [
+  { pattern: /^(?:temas?|temas? (?:de )?(?:la |las )?charlas?(?: sst| de seguridad)?|charlas?(?: sst| de seguridad| de sst)?|charlas? sst)$/, title: "Charlas de seguridad (SST)" },
+  { pattern: /^actos? seguros?$/, title: "Actos seguros" },
+  { pattern: /^actos? inseguros?$/, title: "Actos inseguros" },
+  { pattern: /^condiciones? inseguras?$/, title: "Condiciones inseguras" },
+];
+
+function plainTitle(title: string) {
+  return String(title ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[“”"«».:]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Título fijo de un bloque recurrente; los demás títulos no cambian. */
+export function canonicalSectionTitle(title: string) {
+  const plain = plainTitle(title);
+  return RECURRING_SECTION_TITLES.find((entry) => entry.pattern.test(plain))?.title ?? title;
+}
+
+export function sectionIdentity(title: string, area: string) {
+  return `${area}|${canonicalSectionTitle(title)}`
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -119,7 +146,7 @@ export function planDynamicSectionSlots(
   candidates: DynamicSectionCandidate[],
   currentValues: Record<string, unknown>,
 ): DynamicSectionSlot[] {
-  const existingByIdentity = new Map<string, { index: number; id: string }>();
+  const existingByIdentity = new Map<string, { index: number; id: string; detectedAt: string }>();
   const knownIndices = new Set<number>();
   const register = (value: unknown, index: number) => {
     if (!isRecord(value)) return;
@@ -127,9 +154,15 @@ export function planDynamicSectionSlots(
     const title = typeof value.title === "string" ? value.title : "";
     const area = typeof value.area === "string" ? value.area : "";
     if (!title) return;
-    existingByIdentity.set(sectionIdentity(title, area), {
+    // Con copias del mismo concepto se actualiza la más reciente.
+    const identity = sectionIdentity(title, area);
+    const detectedAt = typeof value.detectedAt === "string" ? value.detectedAt : "";
+    const previous = existingByIdentity.get(identity);
+    if (previous && previous.detectedAt > detectedAt) return;
+    existingByIdentity.set(identity, {
       index,
       id: typeof value.id === "string" ? value.id : "",
+      detectedAt,
     });
   };
   const root = currentValues.discoveredSections;
@@ -150,4 +183,21 @@ export function planDynamicSectionSlots(
     assigned.set(identity, slot);
     return { key: `discoveredSections.${slot.index}`, existingId: slot.id };
   });
+}
+
+/**
+ * Una sola sección visible por concepto (la detectada más tarde). Las copias
+ * antiguas siguen en el historial; sólo se dejan de mostrar.
+ */
+export function dedupeDiscoveredSections<T extends { title?: unknown; area?: unknown; detectedAt?: unknown }>(sections: T[]): T[] {
+  const best = new Map<string, number>();
+  sections.forEach((section, index) => {
+    if (!section || typeof section.title !== "string" || !section.title) return;
+    const identity = sectionIdentity(section.title, String(section.area ?? ""));
+    const current = best.get(identity);
+    if (current === undefined || String(sections[current].detectedAt ?? "") <= String(section.detectedAt ?? "")) best.set(identity, index);
+  });
+  const keep = new Set(best.values());
+  return sections.filter((section, index) =>
+    !section || typeof section.title !== "string" || !section.title || keep.has(index));
 }
