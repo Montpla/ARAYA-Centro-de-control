@@ -153,8 +153,21 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
    `detalle=ensayo`. Primer ensayo: 8 tipos leídos y 255 claves vigentes
    iguales a las del panel. Si un cambio de lector es intencionado y el
    ensayo lo detiene por error, `ENSAYO_SOLO_AVISA=1` lo deja en aviso.
-4. Reintentos desde Cloudflare (tarea programada cada 15 min) para no
-   depender de los cron de GitHub.
+4. ~~Reintentos desde Cloudflare~~ **Hecho (05/12/2026).** El Worker tiene
+   una tarea programada cada 15 minutos (`triggers.crons` en
+   `wrangler.deploy.jsonc`, `scheduled` en `worker/index.ts`): el **vigilante
+   de cargas** (`lib/cloudflare-watchdog.ts` decide, `…-run.ts` ejecuta) mira
+   en D1 los archivos de los últimos días y, si hay subidas a medias, .mpp o
+   .xls sin convertir, PDF grandes sin comprimir o cargas sin verificar, pide
+   ese barrido a GitHub con un disparo directo (`workflow_dispatch`), que se
+   atiende al momento. Si no hay nada pendiente no pide nada, y no repite el
+   mismo barrido antes de su cadencia (verificaciones, cada 3 h, para no
+   llenar el móvil de avisos). Los cron de GitHub siguen como segunda red. Usa
+   el secreto `GITHUB_ACTIONS_TOKEN` que ya tenía el Worker. Deja una sola
+   fila en el centro de automatización (`vigilante-cloudflare:latido`, con
+   recuentos, nunca nombres). Para verlo: `comprobar-cargas.yml` →
+   `detalle=vigilante` (avisa si lleva más de 45 minutos sin pasar). El
+   entorno de pruebas (staging) no lleva la tarea programada.
 5. Un solo aviso claro por archivo («✔ Integrado» / «⚠ Falta el Excel de la
    curva de noviembre» / «⚠ La oficina debe revisar este reporte»).
 

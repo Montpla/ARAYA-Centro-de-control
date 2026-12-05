@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { runCloudflareWatchdog } from "../lib/cloudflare-watchdog-run";
 
 interface Env {
   ASSETS: Fetcher;
@@ -41,6 +42,13 @@ const worker = {
     }
 
     return handler.fetch(request, env, ctx);
+  },
+
+  // Tarea programada de Cloudflare (triggers.crons en wrangler.deploy.jsonc):
+  // el vigilante de cargas pide a GitHub los barridos que hagan falta sin
+  // depender de su programador. Ver lib/cloudflare-watchdog.ts.
+  async scheduled(_controller: unknown, _env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runCloudflareWatchdog());
   },
 };
 
