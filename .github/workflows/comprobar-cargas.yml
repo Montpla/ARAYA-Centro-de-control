@@ -95,6 +95,15 @@ jobs:
         run: |
           npm ci --no-audit --no-fund >/dev/null
           node scripts/ver-estructura-informe.mjs
+      - name: Claves publicadas por cada archivo (sólo nombres)
+        if: ${{ inputs.detalle == 'claves' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FILTRO: ${{ inputs.plan }}
+        run: |
+          npm ci --no-audit --no-fund >/dev/null
+          node scripts/ver-claves-por-archivo.mjs
       - name: Publicaciones que aportan a cada sección descubierta
         if: ${{ inputs.detalle == 'secciones' }}
         env:
