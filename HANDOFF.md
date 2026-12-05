@@ -139,8 +139,20 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
    emite cada lector. Lo que quede fuera se ignora con el aviso «quedan fuera
    del ámbito de…». Un .xml suelto y los documentos sin tipo recurrente
    siguen sin ficha.
-3. Juego de archivos reales (con importes ocultos) como prueba de regresión
-   de extremo a extremo antes de cada despliegue.
+3. ~~Prueba de regresión con archivos reales~~ **Hecho (05/12/2026).**
+   `scripts/ensayo-archivos-reales.mjs` (se ejecuta con `npx tsx`) relee con
+   el código que se va a desplegar el último archivo publicado de cada tipo
+   con ficha, sin publicar nada y sin sacar los archivos de producción (se
+   descargan, se leen en memoria y se descartan; sólo imprime nombres de clave
+   y recuentos). `scripts/deploy.mjs` lo ejecuta después de las pruebas y
+   antes de `wrangler deploy`: **detiene el despliegue** si un lector lanza un
+   error, no saca nada, rechaza por autocomprobación un archivo ya publicado o
+   emite claves fuera de su ficha; **avisa** (sin detener) de cada clave
+   vigente de ese archivo que ahora se leería distinto. Sin credenciales o sin
+   red se omite con un aviso. A mano: `comprobar-cargas.yml` →
+   `detalle=ensayo`. Primer ensayo: 8 tipos leídos y 255 claves vigentes
+   iguales a las del panel. Si un cambio de lector es intencionado y el
+   ensayo lo detiene por error, `ENSAYO_SOLO_AVISA=1` lo deja en aviso.
 4. Reintentos desde Cloudflare (tarea programada cada 15 min) para no
    depender de los cron de GitHub.
 5. Un solo aviso claro por archivo («✔ Integrado» / «⚠ Falta el Excel de la

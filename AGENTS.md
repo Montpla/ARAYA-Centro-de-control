@@ -99,7 +99,9 @@ configuración y documentos, o si el grafo no ofrece resultados suficientes.
 3. Abre un PR contra `main`. La CI (`ci.yml`, trabajo `verificar`) es **obligatoria**
    para fusionar. Se fusiona con squash.
 4. Al fusionar en `main`, `deploy.yml` despliega solo (typecheck, compilación,
-   pruebas, `wrangler deploy` y verificación contra producción). Si falla por red,
+   pruebas, **ensayo con archivos reales** —`scripts/ensayo-archivos-reales.mjs`
+   relee el último archivo publicado de cada tipo y detiene el despliegue si
+   un lector dejaría de leerlo—, `wrangler deploy` y verificación contra producción). Si falla por red,
    se puede relanzar a mano.
 5. Diagnóstico de producción sin credenciales locales: lanzar
    `comprobar-cargas.yml` (entrada `detalle`: `0`, `auditoria-flujo`,
