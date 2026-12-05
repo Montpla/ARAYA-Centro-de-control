@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 04/12/2026
+Actualizado: 05/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -97,7 +97,7 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
   idénticos en semanas distintas (se muestran una sola vez).
 - La clave `AUTOMERGE_TOKEN` no caduca (así la creó el dueño).
 
-**Pendiente del plan, por orden:**
+**Los cinco puntos del plan, por orden (todos hechos):**
 
 1. ~~Lector fijo del Informe Ejecutivo~~ **Hecho (04/12/2026, PR #323 y
    #324).** `lib/executive-report.ts` reconoce cada bloque del .pptx por el
@@ -126,14 +126,66 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
    **No cubre todavía:** los flujos (láminas en RD$ millones, los fija el
    Excel del flujo reprogramado), el avance por edificio del gráfico (lo fija
    la matriz y la cubicación) ni `projectSnapshot.declaredCutoff`.
-2. Ampliar las fichas al Informe Ejecutivo, Excel maestro de gráficos y
-   Project cuando su conjunto de datos esté cerrado.
-3. Juego de archivos reales (con importes ocultos) como prueba de regresión
-   de extremo a extremo antes de cada despliegue.
-4. Reintentos desde Cloudflare (tarea programada cada 15 min) para no
-   depender de los cron de GitHub.
-5. Un solo aviso claro por archivo («✔ Integrado» / «⚠ Falta el Excel de la
-   curva de noviembre» / «⚠ La oficina debe revisar este reporte»).
+2. ~~Fichas del Informe Ejecutivo, Excel maestro y Project~~ **Hecho
+   (05/12/2026).** `lib/document-profiles.ts` tiene ya ocho fichas: a las
+   cinco anteriores se suman `informe-ejecutivo` (en cualquier formato: el
+   .pptx lo lee el lector fijo y un PDF la lectura asistida, con el mismo
+   terreno), `excel-maestro` («…GRAFICOS ARAYA….xlsx»: plan operativo y
+   ejecutado de la curva) y `plan-project` (el .mpp y su «(convertido de
+   MPP).xml»: avance de edificios y fases, urbanismo por disciplina, fin
+   previsto y avance de cronograma). Se cerraron con lo que cada archivo
+   publicó en producción (`comprobar-cargas.yml` → `detalle=claves`,
+   `plan=<expresión regular del nombre>`; sólo nombres de clave) más lo que
+   emite cada lector. Lo que quede fuera se ignora con el aviso «quedan fuera
+   del ámbito de…». Un .xml suelto y los documentos sin tipo recurrente
+   siguen sin ficha.
+3. ~~Prueba de regresión con archivos reales~~ **Hecho (05/12/2026).**
+   `scripts/ensayo-archivos-reales.mjs` (se ejecuta con `npx tsx`) relee con
+   el código que se va a desplegar el último archivo publicado de cada tipo
+   con ficha, sin publicar nada y sin sacar los archivos de producción (se
+   descargan, se leen en memoria y se descartan; sólo imprime nombres de clave
+   y recuentos). `scripts/deploy.mjs` lo ejecuta después de las pruebas y
+   antes de `wrangler deploy`: **detiene el despliegue** si un lector lanza un
+   error, no saca nada, rechaza por autocomprobación un archivo ya publicado o
+   emite claves fuera de su ficha; **avisa** (sin detener) de cada clave
+   vigente de ese archivo que ahora se leería distinto. Sin credenciales o sin
+   red se omite con un aviso. A mano: `comprobar-cargas.yml` →
+   `detalle=ensayo`. Primer ensayo: 8 tipos leídos y 255 claves vigentes
+   iguales a las del panel. Si un cambio de lector es intencionado y el
+   ensayo lo detiene por error, `ENSAYO_SOLO_AVISA=1` lo deja en aviso.
+4. ~~Reintentos desde Cloudflare~~ **Hecho (05/12/2026).** El Worker tiene
+   una tarea programada cada 15 minutos (`triggers.crons` en
+   `wrangler.deploy.jsonc`, `scheduled` en `worker/index.ts`): el **vigilante
+   de cargas** (`lib/cloudflare-watchdog.ts` decide, `…-run.ts` ejecuta) mira
+   en D1 los archivos de los últimos días y, si hay subidas a medias, .mpp o
+   .xls sin convertir, PDF grandes sin comprimir o cargas sin verificar, pide
+   ese barrido a GitHub con un disparo directo (`workflow_dispatch`), que se
+   atiende al momento. Si no hay nada pendiente no pide nada, y no repite el
+   mismo barrido antes de su cadencia (verificaciones, cada 3 h, para no
+   llenar el móvil de avisos). Los cron de GitHub siguen como segunda red. Usa
+   el secreto `GITHUB_ACTIONS_TOKEN` que ya tenía el Worker. Deja una sola
+   fila en el centro de automatización (`vigilante-cloudflare:latido`, con
+   recuentos, nunca nombres). Para verlo: `comprobar-cargas.yml` →
+   `detalle=vigilante` (avisa si lleva más de 45 minutos sin pasar). El
+   entorno de pruebas (staging) no lleva la tarea programada.
+5. ~~Un solo aviso claro por archivo~~ **Hecho (05/12/2026).**
+   `lib/upload-notice.ts` decide el aviso que la verificación manda al dueño
+   (`app/api/files/verification/route.ts`): «✔ Integrado: <archivo>» una
+   sola vez por archivo (antes salía uno por cada relectura); «⚠ La oficina
+   debe revisar este reporte: <archivo>» cuando un lector fijo lo rechaza por
+   autocomprobación, con el motivo en claro; «⚠ Revisar carga: <archivo>» con
+   la frase del problema (ya no «2 punto(s) a revisar: curva_atrasada…»); y,
+   aparte y una vez por mes, «⚠ Falta el Excel de la curva de <mes>», que es
+   un documento que falta y no un problema del archivo subido. El resultado
+   de un arreglo automático sigue llegando como aviso propio. El encargo del
+   arreglo automático (`.github/claude/arreglar-carga.md`, caso 4) explica
+   qué hacer ante una autocomprobación fallida y prohíbe relajarla.
+
+**Plan «cargas sin intervención» completo (05/12/2026).** Los cinco puntos
+están en producción. Queda fuera, anotado para más adelante: lector de los
+flujos del Informe Ejecutivo, `projectSnapshot.declaredCutoff` desde el
+informe, y unificar el aviso «Tu archivo ha terminado de procesarse» (al que
+sube) con el del dueño cuando son la misma persona.
 
 ## Secciones descubiertas y cubicación de noviembre (04/12/2026, tarde)
 

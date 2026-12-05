@@ -12,8 +12,9 @@
 //  - lib/accumulating-series.ts (la serie semanal suma una fila por reporte),
 //  - lib/accumulating-sections.ts (las secciones del mismo nombre se suman).
 //
-// Un tipo de archivo sin ficha (p. ej. el Informe Ejecutivo) no se restringe
-// aquí; se le añade ficha cuando su conjunto de datos esté cerrado.
+// Un tipo de archivo sin ficha no se restringe aquí; se le añade ficha cuando
+// su conjunto de datos esté cerrado. Para cerrarlo: `comprobar-cargas.yml` con
+// `detalle=claves` lista lo que cada archivo ha publicado en producción.
 
 export type DocumentProfile = {
   id: string;
@@ -73,6 +74,55 @@ export const DOCUMENT_PROFILES: DocumentProfile[] = [
     label: "Cronograma Gantt en HTML",
     match: /gantt.*\.html?\b/i,
     allowed: [/^ganttSchedules(?:\.|$)/, SECTION],
+  },
+  {
+    id: "informe-ejecutivo",
+    label: "Informe Ejecutivo",
+    // En cualquier formato: el .pptx lo lee el lector fijo
+    // (lib/executive-report.ts) y un PDF del mismo informe, la lectura asistida.
+    match: /informe[ _-]*ejecutivo/i,
+    allowed: [
+      /^projectSnapshot\.(?:declaredCutoff|overallProgress|plannedProgress|urbanismProgress|activeBuildingsProgress|cubicacionesMeasured|deviationDays|deviationPoints|currency|lastUpdated)$/,
+      /^buildings\.[^.]+\.(?:progress|constructionDisciplines(?:\.[^.]+\.progress)?|phases\.[^.]+\.progress)$/,
+      /^constructionDisciplines(?:\.|$)/,
+      /^urbanismAreas\.[^.]+\.progress$/,
+      /^urbanismReportAreas(?:\.|$)/,
+      /^monthlyPlan\.\d+\.(?:planned|actual|reprogrammed)$/,
+      /^reprogrammedFlowMonths\.\d+\.(?:currentDop|originalDop)$/,
+      // Seguridad del mes (la carga la convierte en sección mensual) y ventas.
+      /^safetyMetrics(?:\.|$)/,
+      /^safetyFindings(?:\.|$)/,
+      /^structuralDelay(?:\.|$)/,
+      /^juneReport\.(?:sales|contracts)\./,
+      SECTION,
+    ],
+  },
+  {
+    id: "excel-maestro",
+    label: "Excel maestro de gráficos",
+    // «01 GRAFICOS ARAYA FASE II COMPLETO MODIFICADO <MES>.xlsx» (o su .xls).
+    match: /graficos[ _-]*araya.*\.xls[xm]?\b/i,
+    allowed: [
+      /^monthlyPlan$/,
+      /^monthlyPlan\.\d+\.(?:planned|actual)$/,
+      /^cubicaciones(?:\.|$)/,
+      /^projectSnapshot\.(?:cubicacionesAccounting|cubicacionesMeasured)$/,
+      SECTION,
+    ],
+  },
+  {
+    id: "plan-project",
+    label: "Plan de Project",
+    // El .mpp y su conversión («… (convertido de MPP).xml»). Un .xml suelto
+    // puede ser una plantilla de clave y valor y no lleva ficha.
+    match: /\.mpp\b|convertido de mpp/i,
+    allowed: [
+      /^buildings\.[^.]+\.progress$/,
+      /^buildings\.[^.]+\.phases\.[^.]+\.progress$/,
+      /^urbanismReportAreas\.[^.]+\.progress$/,
+      /^projectSnapshot\.(?:forecastFinish|scheduleProgress)$/,
+      SECTION,
+    ],
   },
   {
     id: "flujo-reprogramado",

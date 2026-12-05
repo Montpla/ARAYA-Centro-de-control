@@ -199,6 +199,11 @@ console.log("=== Pipeline de despliegue: Centro de Control ARAYA ===");
 run("Typecheck", "npx tsc --noEmit -p .");
 run("Build", "npm run build");
 run("Pruebas", "node --test tests/*.mjs");
+// Ensayo con archivos reales: relee con este código el último archivo
+// publicado de cada tipo recurrente, sin publicar nada. Si un lector dejaría
+// de leer un archivo que hoy está en el panel, el despliegue se detiene aquí.
+// Sin credenciales o sin red se omite con un aviso (nunca bloquea por eso).
+run("Ensayo con archivos reales", "npx tsx scripts/ensayo-archivos-reales.mjs");
 run("Despliegue a Cloudflare Workers", `npx wrangler deploy --config ${WRANGLER_CONFIG}`);
 run("Sincronizar documentos corporativos con R2", "node scripts/sync-historical-documents.mjs");
 
