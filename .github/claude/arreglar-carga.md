@@ -124,6 +124,21 @@ Cuando el encargo trae una decisión del dueño sobre una incidencia:
      caso 1. Si no, escribe
      `{"accion": "sin_accion", "resumen": "<por qué está bien>"}`.
 
+4. **«Autocomprobación fallida…»** (un lector fijo se negó a publicar porque
+   el documento no reproduce sus propias cifras; ver
+   `lib/safety-weekly-report.ts` y `lib/executive-report.ts`). Averigua cuál
+   de las dos cosas es antes de tocar nada:
+   - **El documento viene mal** (sus semanas no suman su total, el resumen
+     dice un avance y la curva otro…): no cambies código. El dueño ya ha
+     recibido el aviso «La oficina debe revisar este reporte». Escribe
+     `{"accion": "sin_accion", "resumen": "La oficina debe corregir y volver a subir el reporte: <qué no cuadra>"}`.
+   - **El lector no entiende una maquetación nueva** (otra forma de escribir
+     la fecha, una fila con otro título, una lámina renombrada): amplía el
+     lector como en el caso 1, con un archivo de prueba sin nombres de
+     personas ni importes.
+   - **Nunca** relajes ni quites una autocomprobación para que el archivo
+     entre: es lo que garantiza que el panel publica lo que dice el documento.
+
 Si la anomalía mezcla las dos cosas (por ejemplo, un retroceso que es una
 corrección legítima y, al investigarlo, encuentras un fallo real en otra
 parte), **arregla el fallo real y usa `"arreglado"`**, explicando en el resumen

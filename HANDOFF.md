@@ -97,7 +97,7 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
   idénticos en semanas distintas (se muestran una sola vez).
 - La clave `AUTOMERGE_TOKEN` no caduca (así la creó el dueño).
 
-**Pendiente del plan, por orden:**
+**Los cinco puntos del plan, por orden (todos hechos):**
 
 1. ~~Lector fijo del Informe Ejecutivo~~ **Hecho (04/12/2026, PR #323 y
    #324).** `lib/executive-report.ts` reconoce cada bloque del .pptx por el
@@ -168,8 +168,24 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
    recuentos, nunca nombres). Para verlo: `comprobar-cargas.yml` →
    `detalle=vigilante` (avisa si lleva más de 45 minutos sin pasar). El
    entorno de pruebas (staging) no lleva la tarea programada.
-5. Un solo aviso claro por archivo («✔ Integrado» / «⚠ Falta el Excel de la
-   curva de noviembre» / «⚠ La oficina debe revisar este reporte»).
+5. ~~Un solo aviso claro por archivo~~ **Hecho (05/12/2026).**
+   `lib/upload-notice.ts` decide el aviso que la verificación manda al dueño
+   (`app/api/files/verification/route.ts`): «✔ Integrado: <archivo>» una
+   sola vez por archivo (antes salía uno por cada relectura); «⚠ La oficina
+   debe revisar este reporte: <archivo>» cuando un lector fijo lo rechaza por
+   autocomprobación, con el motivo en claro; «⚠ Revisar carga: <archivo>» con
+   la frase del problema (ya no «2 punto(s) a revisar: curva_atrasada…»); y,
+   aparte y una vez por mes, «⚠ Falta el Excel de la curva de <mes>», que es
+   un documento que falta y no un problema del archivo subido. El resultado
+   de un arreglo automático sigue llegando como aviso propio. El encargo del
+   arreglo automático (`.github/claude/arreglar-carga.md`, caso 4) explica
+   qué hacer ante una autocomprobación fallida y prohíbe relajarla.
+
+**Plan «cargas sin intervención» completo (05/12/2026).** Los cinco puntos
+están en producción. Queda fuera, anotado para más adelante: lector de los
+flujos del Informe Ejecutivo, `projectSnapshot.declaredCutoff` desde el
+informe, y unificar el aviso «Tu archivo ha terminado de procesarse» (al que
+sube) con el del dueño cuando son la misma persona.
 
 ## Secciones descubiertas y cubicación de noviembre (04/12/2026, tarde)
 

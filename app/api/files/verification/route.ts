@@ -10,6 +10,7 @@ import {
 import { requireApiUser } from "../../../../lib/access-control";
 import { scheduleNotificationDispatch } from "../../../../lib/notification-dispatch";
 import { emitMissingNotifications } from "../../../../lib/notifications";
+import { buildUploadNotices } from "../../../../lib/upload-notice";
 import {
   evaluateUploadVerification,
   mergeVerificationChecks,
@@ -155,24 +156,24 @@ export async function POST(request: Request) {
       actorEmail: "sistema@araya",
       actorName: "Verificación automática",
     }).catch(() => undefined);
-    const ok = result.verdict === "ok";
-    await emitMissingNotifications([{
-      kind: ok ? "upload_verified" : "upload_verification_attention",
+    // Un solo aviso claro por archivo (lib/upload-notice.ts): el mismo aviso
+    // no se repite en cada relectura, y un documento que falta por subir se
+    // avisa aparte, una vez por mes.
+    await emitMissingNotifications(buildUploadNotices({ fileId, fileName: file.originalName, result, note }).map((notice) => ({
+      kind: notice.kind,
       area: "direccion",
       // Directo a quien ejecuta la verificación (la cuenta del dueño en el
       // workflow), no a todos los administradores.
       audience: `user:${auth.user.email}`,
       actorEmail: "sistema@araya",
       actorName: "Verificación automática",
-      subjectType: "upload_verification",
-      subjectId: `${fileId}:${file.updatedAt}${note ? `:${note.length}:${note.slice(0, 40)}` : ""}`,
-      title: ok
-        ? `✔ Integrado: ${file.originalName}`.slice(0, 160)
-        : `⚠ Revisar carga: ${file.originalName}`.slice(0, 160),
-      body: (note || result.summary).slice(0, 400),
+      subjectType: notice.subjectType,
+      subjectId: notice.subjectId,
+      title: notice.title,
+      body: notice.body,
       view: "fuentes",
-      payload: { fileId, verdict: result.verdict },
-    }]).catch(() => undefined);
+      payload: { fileId, verdict: result.verdict, category: notice.category },
+    }))).catch(() => undefined);
     scheduleNotificationDispatch();
   }
 
