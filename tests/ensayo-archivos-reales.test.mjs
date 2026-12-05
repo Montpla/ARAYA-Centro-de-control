@@ -53,3 +53,11 @@ test("el ensayo no imprime valores", async () => {
   assert.doesNotMatch(fuente, /anotar\([^)]*update\.value/);
   assert.doesNotMatch(fuente, /console\.log\([^)]*valores\[/);
 });
+
+test("el despliegue ensaya los archivos reales después de las pruebas y antes de publicar", async () => {
+  const deploy = await readFile(new URL("../scripts/deploy.mjs", import.meta.url), "utf8");
+  const pruebas = deploy.indexOf('run("Pruebas"');
+  const ensayo = deploy.indexOf('run("Ensayo con archivos reales", "npx tsx scripts/ensayo-archivos-reales.mjs")');
+  const publicar = deploy.indexOf('run("Despliegue a Cloudflare Workers"');
+  assert.ok(pruebas >= 0 && ensayo > pruebas && publicar > ensayo);
+});
