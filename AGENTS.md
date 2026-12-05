@@ -69,6 +69,9 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
   **lector fijo (sin IA) del reporte semanal de Seguridad**. pdf.js saca las posiciones
   del texto en GitHub Actions (`verificar-carga.yml`) y el Worker lo relee con ellas; se
   autocomprueba contra los totales del propio reporte. Una relectura nunca vuelve a la IA.
+- `lib/cloudflare-watchdog.ts`, `lib/cloudflare-watchdog-run.ts`, `worker/index.ts` —
+  **vigilante de cargas**: tarea programada de Cloudflare cada 15 minutos que pide a GitHub
+  los barridos de seguridad cuando hay algo atascado, sin depender de sus cron.
 - `lib/accumulating-series.ts`, `lib/accumulating-sections.ts` — datos que se suman
   (una fila por semana; secciones del mismo nombre) en vez de sustituirse.
 - `lib/monthly-plan.ts` — Curva S; `applyProvisionalActual` estima el avance del mes
@@ -105,7 +108,7 @@ configuración y documentos, o si el grafo no ofrece resultados suficientes.
    se puede relanzar a mano.
 5. Diagnóstico de producción sin credenciales locales: lanzar
    `comprobar-cargas.yml` (entrada `detalle`: `0`, `auditoria-flujo`,
-   `migrar-cortes`, `presentacion`, `seguridad`, `secciones`, `claves`, `informe`, `texto-pdf`…) y
+   `migrar-cortes`, `presentacion`, `seguridad`, `secciones`, `claves`, `informe`, `ensayo`, `vigilante`, `texto-pdf`…) y
    leer su registro. Ningún diagnóstico imprime importes; si uno vuelca el
    contenido de un documento, se borra después el registro de esa ejecución.
 
