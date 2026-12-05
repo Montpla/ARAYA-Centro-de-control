@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 04/12/2026
+Actualizado: 05/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -126,8 +126,19 @@ fusionar solo; (5) GitHub retrasa o cancela ejecuciones.
    **No cubre todavía:** los flujos (láminas en RD$ millones, los fija el
    Excel del flujo reprogramado), el avance por edificio del gráfico (lo fija
    la matriz y la cubicación) ni `projectSnapshot.declaredCutoff`.
-2. Ampliar las fichas al Informe Ejecutivo, Excel maestro de gráficos y
-   Project cuando su conjunto de datos esté cerrado.
+2. ~~Fichas del Informe Ejecutivo, Excel maestro y Project~~ **Hecho
+   (05/12/2026).** `lib/document-profiles.ts` tiene ya ocho fichas: a las
+   cinco anteriores se suman `informe-ejecutivo` (en cualquier formato: el
+   .pptx lo lee el lector fijo y un PDF la lectura asistida, con el mismo
+   terreno), `excel-maestro` («…GRAFICOS ARAYA….xlsx»: plan operativo y
+   ejecutado de la curva) y `plan-project` (el .mpp y su «(convertido de
+   MPP).xml»: avance de edificios y fases, urbanismo por disciplina, fin
+   previsto y avance de cronograma). Se cerraron con lo que cada archivo
+   publicó en producción (`comprobar-cargas.yml` → `detalle=claves`,
+   `plan=<expresión regular del nombre>`; sólo nombres de clave) más lo que
+   emite cada lector. Lo que quede fuera se ignora con el aviso «quedan fuera
+   del ámbito de…». Un .xml suelto y los documentos sin tipo recurrente
+   siguen sin ficha.
 3. Juego de archivos reales (con importes ocultos) como prueba de regresión
    de extremo a extremo antes de cada despliegue.
 4. Reintentos desde Cloudflare (tarea programada cada 15 min) para no

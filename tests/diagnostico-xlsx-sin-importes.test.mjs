@@ -67,3 +67,9 @@ test("un gráfico sólo enseña valores si todo su contexto es de porcentajes", 
   // Los porcentajes de avance sí se ven.
   assert.match(salida, /valores: 20\.4, 8\.3/);
 });
+
+test("el diagnóstico de claves por archivo no lee ni imprime valores", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const fuente = await readFile(new URL("../scripts/ver-claves-por-archivo.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(fuente, /value_json|\.value\b/);
+});
