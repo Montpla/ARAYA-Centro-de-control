@@ -110,6 +110,7 @@ import { triggerUploadVerification } from "../../../lib/upload-verification-trig
 import { uploadNeedsVerification } from "../../../lib/upload-verification";
 import { blockedByHigherPrioritySource, physicalProgressSourceLabel } from "../../../lib/source-precedence";
 import { triggerDeferredUploadRetry } from "../../../lib/deferred-upload-retry-trigger";
+import { registrarError } from "../../../lib/registro-errores";
 import { readUploadAgentToken, resolveUploadAgentToken } from "../../../lib/upload-agent-auth";
 import {
   proposalPointerWasCommitted,
@@ -192,7 +193,7 @@ function scheduleBackgroundUploadProcessing(input: {
         nextRetryAt: "",
         lastProcessingError: "",
         updatedAt: attemptAt,
-      }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+      }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_marcar_intento", motivo: error }));
       try {
         const headers = new Headers({ [BACKGROUND_PROCESSING_HEADER]: "1" });
         for (const name of ["cookie", "authorization"]) {
@@ -235,7 +236,7 @@ function scheduleBackgroundUploadProcessing(input: {
             nextRetryAt: "",
             lastProcessingError: terminal ? (payload.error || "Rechazo no recuperable; no se reintenta.").slice(0, 300) : "",
             updatedAt: new Date().toISOString(),
-          }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+          }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_cerrar_intento", motivo: error }));
           return;
         }
         lastError = payload.error || (observed ? "El intento terminó observado." : `Respuesta ${response.status}.`);
@@ -249,7 +250,7 @@ function scheduleBackgroundUploadProcessing(input: {
           lastProcessingError: lastError.slice(0, 300),
           processingSummary: `Reintento automático ${attempt + 1} de ${BACKGROUND_PROCESSING_ATTEMPTS} programado.`,
           updatedAt: new Date().toISOString(),
-        }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_programar_reintento", motivo: error }));
         await wait(attempt === 1 ? 500 : 1_500);
       }
     }
@@ -267,7 +268,7 @@ function scheduleBackgroundUploadProcessing(input: {
       lastProcessingError: lastError.slice(0, 300),
       processingSummary: "El original está protegido. Los intentos automáticos terminaron y el equipo validador ha recibido el diagnóstico.",
       updatedAt: new Date().toISOString(),
-    }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_cerrar_reintentos", motivo: error }));
     await notifyUploaderOfProcessingResult({
       fileId: input.fileId,
       uploaderEmail: input.uploaderEmail,
@@ -304,7 +305,7 @@ async function notifyUploaderOfProcessingResult(input: {
       : "El original está protegido y no debes volver a subirlo. El equipo validador tiene disponible el diagnóstico.",
     view: "fuentes",
     payload: { fileId: input.fileId, outcome: input.outcome },
-  }]).catch(() => undefined);
+  }]).catch((error) => registrarError({ fileId: input.fileId, etapa: "aviso_resultado_procesamiento", motivo: error }));
   scheduleNotificationDispatch();
 }
 const canonicalMimeByExtension: Record<string, string> = {
@@ -1331,7 +1332,7 @@ export async function POST(request: Request) {
     } else {
       // Only the losing upload owns this key (the generated id is embedded in
       // it), and the authoritative id lookup proved that no row references it.
-      if (!exactRow && !resumedRow) await bucket.delete(storageKey).catch(() => undefined);
+      if (!exactRow && !resumedRow) await bucket.delete(storageKey).catch((error) => registrarError({ fileId: id, etapa: "borrar_objeto_huerfano", motivo: error }));
       if (concurrentDuplicate) {
         if (fileRequiresFinanceAccess(concurrentDuplicate) && !user.financeAccess) {
           return Response.json({
@@ -1363,7 +1364,7 @@ export async function POST(request: Request) {
       : `Original archivado en ${areaLabels[classification.area]}; la interpretación de datos continúa sobre el expediente durable.`,
     actorEmail: user.email,
     actorName: user.displayName,
-  }).catch(() => undefined);
+  }).catch((error) => registrarError({ fileId: id, etapa: "actividad_archivo_recibido", motivo: error }));
   scheduleNotificationDispatch();
   // Cada carga nueva queda comprobada sola en cuanto termina de procesarse
   // (ver triggerUploadVerification): el flujo de GitHub espera a que acabe y
@@ -1395,7 +1396,7 @@ export async function POST(request: Request) {
       processingProgress: 20,
       processingSummary: "Libro de Excel antiguo (.xls): se convierte automáticamente a .xlsx antes de leerlo. No hay que volver a subirlo.",
       updatedAt: waitingAt,
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_espera_conversion_xls", motivo: error }));
     triggerXlsConversion(id);
     return Response.json({
       processing: true,
@@ -1424,7 +1425,7 @@ export async function POST(request: Request) {
       processingProgress: 20,
       processingSummary: `PDF de ${(candidate.size / 1024 / 1024).toFixed(1)} MB: se comprime automáticamente antes de leerlo (los archivos de más de ${Math.round(LARGE_PDF_BYTES / 1024 / 1024)} MB no caben en el lector). No hay que volver a subirlo.`,
       updatedAt: waitingAt,
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_espera_compresion_pdf", motivo: error }));
     triggerPdfCompression(id);
     return Response.json({
       processing: true,
@@ -2178,7 +2179,7 @@ export async function POST(request: Request) {
     }).where(and(
       eq(unmappedFieldCandidates.fileId, id),
       eq(unmappedFieldCandidates.status, "pendiente"),
-    )).catch(() => undefined);
+    )).catch((error) => registrarError({ fileId: id, etapa: "cerrar_candidatos_sin_mapear", motivo: error }));
     const classifiedAt = new Date().toISOString();
     let classifiedFile: { id: string } | undefined;
     try {
@@ -2238,7 +2239,7 @@ export async function POST(request: Request) {
     await db.delete(documentDataProposals).where(and(
       eq(documentDataProposals.fileId, id),
       ne(documentDataProposals.generation, extractionGeneration),
-    )).catch(() => undefined);
+    )).catch((error) => registrarError({ fileId: id, etapa: "borrar_propuestas_anteriores", motivo: error }));
     await db.insert(fileActivity).values({
       fileId: id,
       eventType: "extraccion_preparada",
@@ -2249,7 +2250,7 @@ export async function POST(request: Request) {
           : `Archivo dirigido a ${areaLabels[resolvedArea as keyof typeof areaLabels] ?? resolvedArea}. Quedó catalogado sin cambios aplicables al modelo vivo.`,
       actorEmail: user.email,
       actorName: user.displayName,
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId: id, etapa: "actividad_extraccion", motivo: error }));
     let automaticMessage = unchangedCount
       ? `${unchangedCount} datos se comprobaron y ya coincidían con el Centro de Control; el archivo quedó sincronizado sin alterar cifras ni crear una revisión duplicada.`
       : "";
@@ -2307,7 +2308,7 @@ export async function POST(request: Request) {
       (await selectLivePointCutoffs(
         getD1JsonDatabase(),
         normalizedUpdates.map((update) => update.key),
-      ).catch(() => [])).map((row) => [row.key, row.cutoff]),
+      ).catch((error) => { registrarError({ fileId: id, etapa: "leer_cortes_publicados", motivo: error }); return []; })).map((row) => [row.key, row.cutoff]),
     );
     const staleCutoffKeys = normalizedUpdates
       .filter((update) => {
@@ -2338,7 +2339,7 @@ export async function POST(request: Request) {
       (await selectLivePointSources(
         getD1JsonDatabase(),
         normalizedUpdates.map((update) => update.key),
-      ).catch(() => [])).map((row) => [row.key, row]),
+      ).catch((error) => { registrarError({ fileId: id, etapa: "leer_fuentes_publicadas", motivo: error }); return []; })).map((row) => [row.key, row]),
     );
     const lowerPriorityKeySet = new Set(normalizedUpdates
       .filter((update) => {
@@ -2444,7 +2445,7 @@ export async function POST(request: Request) {
           .slice(0, 1900),
         actorEmail: user.email,
         actorName: user.displayName,
-      }).catch(() => undefined);
+      }).catch((error) => registrarError({ fileId: id, etapa: "actividad_datos_descartados", motivo: error }));
     }
     let publicationVerification: Awaited<ReturnType<typeof publishLiveDataUpdates>>["verification"] | null = null;
     if (autoPublishable.length) {
@@ -2492,7 +2493,7 @@ export async function POST(request: Request) {
           reviewStatus: "aprobado_con_alertas",
           processingSummary: `${extractionSummary} Los datos verificables se publicaron en la revisión ${publication.id}. No se inventó avance para ${missingExpectedBuildingCodes.join(", ")}; la ausencia quedó registrada como diagnóstico.`,
           updatedAt: new Date().toISOString(),
-        }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_aprobado_con_alertas", motivo: error }));
       }
       if (!isFullBatch) {
         const resolvedAt = new Date().toISOString();
@@ -2506,7 +2507,7 @@ export async function POST(request: Request) {
           reviewStatus: "aprobado_con_alertas",
           processingSummary: `${extractionSummary} ${autoPublishable.length} cambios se publicaron en la revisión ${publication.id}; ${discarded} entradas no válidas se aislaron automáticamente sin bloquear los datos correctos.${buildingScopeIncomplete ? ` El lector no encontró avance verificable para ${missingExpectedBuildingCodes.join(", ")}.` : ""}`,
           updatedAt: resolvedAt,
-        }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_sincronizado", motivo: error }));
       }
     }
     if (normalizedUpdates.length && !publicationCompleted && automaticPublicationRequested) {
@@ -2568,7 +2569,7 @@ export async function POST(request: Request) {
                 : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
           };
         }),
-      ).catch(() => undefined);
+      ).catch((error) => registrarError({ fileId: id, etapa: "insertar_candidatos_sin_mapear", motivo: error }));
     }
     const templateSucceeded = publicationCompleted || unchangedCount > 0;
     const learnedUpdates = publicationCompleted ? autoPublishable : preparedUpdates;
@@ -2618,7 +2619,7 @@ export async function POST(request: Request) {
         failureCount: sql`${documentTemplates.failureCount} + 1`,
         lastRunAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      }).where(eq(documentTemplates.id, matchedTemplateId)).catch(() => undefined);
+      }).where(eq(documentTemplates.id, matchedTemplateId)).catch((error) => registrarError({ fileId: id, etapa: "plantilla_registrar_exito", motivo: error }));
     }
     if (agentRunId) {
       await db.update(ingestionAgentRuns).set({
@@ -2656,7 +2657,7 @@ export async function POST(request: Request) {
               : `El agente contrastó ${agentProposedCount} dato(s); el original y el diagnóstico quedan trazados.`,
         actorEmail: user.email,
         actorName: user.displayName,
-      }).catch(() => undefined);
+      }).catch((error) => registrarError({ fileId: id, etapa: "actividad_agente_extraccion", motivo: error }));
     }
     const financialReceipt = financeProtectedUpload ? {
       status: financialValidation.status,
@@ -2706,7 +2707,7 @@ export async function POST(request: Request) {
     };
     await db.update(uploadedFiles).set({
       processingReceiptJson: JSON.stringify(storedReceipt),
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "guardar_recibo_procesamiento", motivo: error }));
     let currentRow = row;
     try {
       const [freshRow] = await db.select().from(uploadedFiles).where(eq(uploadedFiles.id, id)).limit(1);
@@ -2819,14 +2820,14 @@ export async function POST(request: Request) {
         estimatedCostUsdMicros: agentEstimatedCostUsdMicros,
         error: debugDetail,
         completedAt: new Date().toISOString(),
-      }).where(eq(ingestionAgentRuns.id, agentRunId)).catch(() => undefined);
+      }).where(eq(ingestionAgentRuns.id, agentRunId)).catch((error) => registrarError({ fileId: id, etapa: "cerrar_ejecucion_agente", motivo: error }));
     }
     if (matchedTemplateId && !publicationCompleted) {
       await db.update(documentTemplates).set({
         failureCount: sql`${documentTemplates.failureCount} + 1`,
         lastRunAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      }).where(eq(documentTemplates.id, matchedTemplateId)).catch(() => undefined);
+      }).where(eq(documentTemplates.id, matchedTemplateId)).catch((error) => registrarError({ fileId: id, etapa: "plantilla_registrar_fallo", motivo: error }));
     }
     let authoritativePointerReadSucceeded = false;
     if (!extractionCommitted && extractionGeneration) {
@@ -2850,7 +2851,7 @@ export async function POST(request: Request) {
       await db.delete(documentDataProposals).where(and(
         eq(documentDataProposals.fileId, id),
         eq(documentDataProposals.generation, extractionGeneration),
-      )).catch(() => undefined);
+      )).catch((error) => registrarError({ fileId: id, etapa: "borrar_propuestas_observado", motivo: error }));
     }
     const processingSummary = publicationCompleted
       ? "Los datos llegaron a publicarse, pero el cierre administrativo quedó incompleto. El original, el historial y las propuestas se conservan para conciliación."
@@ -2882,7 +2883,7 @@ export async function POST(request: Request) {
           eq(uploadedFiles.deletedAt, ""),
           eq(uploadedFiles.processingStage, "extraccion_en_curso"),
           eq(uploadedFiles.updatedAt, row.updatedAt),
-        )).catch(() => undefined);
+        )).catch((error) => registrarError({ fileId: id, etapa: "marcar_observado", motivo: error }));
     scheduleNotificationDispatch();
     await db.insert(fileActivity).values({
       fileId: id,
@@ -2890,7 +2891,7 @@ export async function POST(request: Request) {
       message: processingSummary,
       actorEmail: user.email,
       actorName: user.displayName,
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId: id, etapa: "actividad_procesamiento_observado", motivo: error }));
     let currentRow = row;
     try {
       const [freshRow] = await db.select().from(uploadedFiles).where(eq(uploadedFiles.id, id)).limit(1);

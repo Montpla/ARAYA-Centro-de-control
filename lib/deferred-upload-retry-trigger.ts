@@ -1,6 +1,7 @@
 import { getRequestExecutionContext } from "vinext/shims/request-context";
 import { getDb } from "../db";
 import { fileActivity } from "../db/schema";
+import { registrarError } from "./registro-errores";
 
 const REPO_OWNER = "Montpla";
 const REPO_NAME = "ARAYA-Centro-de-control";
@@ -27,7 +28,23 @@ const WORKFLOW_FILE = "reintentar-subida-diferida.yml";
  */
 export function triggerDeferredUploadRetry(fileId: string) {
   const token = process.env.GITHUB_ACTIONS_TOKEN;
-  if (!token) return;
+  if (!token) {
+    // Sin token ya no se retorna en silencio: queda registrado en el log del
+    // Worker y en fileActivity, para que el atasco se vea donde se audita el
+    // expediente. Se devuelve la tarea para que las pruebas puedan esperarla.
+    const mensaje = "No se pudo pedir el reintento inmediato a GitHub Actions porque falta GITHUB_ACTIONS_TOKEN en el Worker; el barrido programado cada 5 minutos seguirá recogiéndolo.";
+    registrarError({ fileId, etapa: "disparo_reintento_diferido_sin_token", motivo: mensaje });
+    const tareaSinToken = getDb().insert(fileActivity).values({
+      fileId,
+      eventType: "reintento_subida_diferida_disparado",
+      message: mensaje,
+      actorEmail: "sistema@araya",
+      actorName: "Disparo automático",
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_reintento_diferido_sin_token_registro_actividad", motivo: error }));
+    const contextoSinToken = getRequestExecutionContext();
+    if (contextoSinToken) contextoSinToken.waitUntil(tareaSinToken);
+    return tareaSinToken;
+  }
   const task = (async () => {
     let mensaje: string;
     try {
@@ -59,7 +76,7 @@ export function triggerDeferredUploadRetry(fileId: string) {
       message: mensaje,
       actorEmail: "sistema@araya",
       actorName: "Disparo automático",
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_reintento_diferido_registro_actividad", motivo: error }));
   })();
   const context = getRequestExecutionContext();
   if (context) context.waitUntil(task);

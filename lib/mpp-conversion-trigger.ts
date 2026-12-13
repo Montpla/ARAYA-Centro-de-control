@@ -1,6 +1,7 @@
 import { getRequestExecutionContext } from "vinext/shims/request-context";
 import { getDb } from "../db";
 import { fileActivity } from "../db/schema";
+import { registrarError } from "./registro-errores";
 
 const REPO_OWNER = "Montpla";
 const REPO_NAME = "ARAYA-Centro-de-control";
@@ -18,8 +19,9 @@ const WORKFLOW_FILE = "convertir-mpp.yml";
  * Este disparo pide la conversión al instante, en el momento de la subida, en
  * vez de esperar al siguiente tick del cron. El cron sigue existiendo como
  * red de seguridad (por si este disparo falla o el token no está
- * configurado), así que la ausencia de GITHUB_ACTIONS_TOKEN no es un error:
- * simplemente se tarda lo que tarde el próximo cron, como antes.
+ * configurado), así que sin GITHUB_ACTIONS_TOKEN se tarda lo que tarde el
+ * próximo cron, como antes, pero la ausencia del token ya no es silenciosa:
+ * queda registrada en el log y en fileActivity.
  *
  * El resultado se deja en fileActivity -no solo en el log del Worker, que
  * nadie puede leer después del hecho- para que un fallo real (token
@@ -29,7 +31,23 @@ const WORKFLOW_FILE = "convertir-mpp.yml";
  */
 export function triggerMppConversion(fileId: string) {
   const token = process.env.GITHUB_ACTIONS_TOKEN;
-  if (!token) return;
+  if (!token) {
+    // Sin token ya no se retorna en silencio: queda registrado en el log del
+    // Worker y en fileActivity, para que el atasco se vea donde se audita el
+    // expediente. Se devuelve la tarea para que las pruebas puedan esperarla.
+    const mensaje = "No se pudo pedir la conversión inmediata a GitHub Actions porque falta GITHUB_ACTIONS_TOKEN en el Worker; el cron programado seguirá recogiéndolo.";
+    registrarError({ fileId, etapa: "disparo_conversion_mpp_sin_token", motivo: mensaje });
+    const tareaSinToken = getDb().insert(fileActivity).values({
+      fileId,
+      eventType: "conversion_mpp_disparada",
+      message: mensaje,
+      actorEmail: "sistema@araya",
+      actorName: "Disparo automático",
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_conversion_mpp_sin_token_registro_actividad", motivo: error }));
+    const contextoSinToken = getRequestExecutionContext();
+    if (contextoSinToken) contextoSinToken.waitUntil(tareaSinToken);
+    return tareaSinToken;
+  }
   const task = (async () => {
     let mensaje: string;
     try {
@@ -61,7 +79,7 @@ export function triggerMppConversion(fileId: string) {
       message: mensaje,
       actorEmail: "sistema@araya",
       actorName: "Disparo automático",
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_conversion_mpp_registro_actividad", motivo: error }));
   })();
   const context = getRequestExecutionContext();
   if (context) context.waitUntil(task);
