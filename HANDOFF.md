@@ -18,7 +18,11 @@ y de `docs/operacion.md` (inventario, orden de fusión, encendido y
 reversión). Fusionar en `main` despliega producción automáticamente:
 hace falta aprobación expresa del dueño, fase a fase, y prueba previa
 en staging. Migraciones antes que el código que las usa, con
-`migrate-d1.yml` (ahora también `entorno=staging`), una a una:
+`migrate-d1.yml`, una a una (ojo: hoy sólo aplica a producción; la
+entrada `entorno` para staging quedó preparada pero no pudo subirse
+por la integración de GitHub —403 al tocar workflows— y hay que
+aplicarla con credenciales git o migrar staging con wrangler a mano;
+detalle en `docs/operacion.md`):
 `0031` outbox, `0032` auto_publish, `0033` perfiles, `0034` corte
 explícito, `0035` subida directa. Todas aditivas; no se deshacen.
 

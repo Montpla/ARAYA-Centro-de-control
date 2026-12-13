@@ -48,14 +48,16 @@ test("todo workflow que queda está documentado en docs/operacion.md", async () 
   }
 });
 
-test("migrate-d1 puede aplicar a staging sin cambiar el defecto (producción)", async () => {
+test("migrate-d1 sigue manual con confirmación y el hueco de staging está documentado", async () => {
   const workflow = await leer(".github/workflows/migrate-d1.yml");
-  assert.match(workflow, /entorno:/);
-  assert.match(workflow, /default: "produccion"/);
-  assert.match(workflow, /araya-centro-control-d1-staging/);
-  assert.match(workflow, /wrangler\.staging\.jsonc/);
   // La confirmación escrita sigue siendo obligatoria.
   assert.match(workflow, /Escribe exactamente: aplicar/);
+  // La entrada entorno para staging no pudo subirse por la integración
+  // (403 al crear/actualizar workflows): la guía debe decirlo y dar la
+  // alternativa, no fingir que el workflow ya la tiene.
+  const operacion = await leer("docs/operacion.md");
+  assert.match(operacion, /Hueco conocido/);
+  assert.match(operacion, /araya-centro-control-d1-staging/);
 });
 
 test("la guía de operación cubre pila, migraciones, encendido y reversión", async () => {

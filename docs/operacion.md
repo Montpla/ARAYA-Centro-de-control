@@ -168,7 +168,7 @@ veces se retrasan horas: por eso existe el vigilante de Cloudflare.
 | Workflow | Qué hace | Secretos |
 | --- | --- | --- |
 | `comprobar-cargas.yml` | Diagnóstico principal: `detalle` = `0`, `auditoria-flujo`, `claves`, `secciones`, `vigilante`, `ensayo`, `informe`, `seguridad`, `texto-pdf`, `migrar-cortes`… Sin importes | `DEPLOY_VERIFY_*`, `CLOUDFLARE_*` |
-| `migrate-d1.yml` | Aplica UNA migración de `drizzle/` a producción o staging (`entorno`), con confirmación escrita | `CLOUDFLARE_*` |
+| `migrate-d1.yml` | Aplica UNA migración de `drizzle/` a producción, con confirmación escrita. **Pendiente**: entrada `entorno` para staging (ver abajo) | `CLOUDFLARE_*` |
 | `reprocesar.yml` | Relee un archivo con el pipeline actual (simula por defecto) | `DEPLOY_VERIFY_*` |
 | `diagnostico-reproceso.yml` | Estado de ingesta de un archivo (sólo estados y nombres de clave) | `DEPLOY_VERIFY_*` |
 | `leer-verificacion-posterior.yml` | Por qué una revisión quedó `verificacion_posterior_fallida` (sólo lectura D1) | `CLOUDFLARE_*` |
@@ -206,13 +206,25 @@ veces se retrasan horas: por eso existe el vigilante de Cloudflare.
    `0031_cola_durable_outbox.sql`, `0032_auto_publish_expediente.sql`,
    `0033_perfiles_detectados.sql`, `0034_corte_explicito.sql`,
    `0035_subida_directa_r2.sql`. Todas aditivas. Aplicar primero en
-   staging (`entorno=staging`), probar, y después en producción, antes
+   staging, probar, y después en producción, antes
    de fusionar la fase que las necesita (0031-0032 antes de #332,
    0033-0034 antes de #333, 0035 antes de #334). Reaplicar una ya
    aplicada falla en voz alta sin dejar la base a medias.
    Nota: el Worker selecciona columnas nuevas desde el arranque; si se
    despliega código sin su migración, fallará. Por eso el orden es
    migración → fusión.
+   **Hueco conocido**: `migrate-d1.yml` hoy sólo aplica a producción.
+   La Fase 5 preparó una entrada `entorno` (produccion/staging), pero
+   la integración de GitHub usada para subir la rama no puede crear ni
+   actualizar archivos de workflow (403), así que ese cambio **no va en
+   el PR** y hay que aplicarlo con credenciales git normales o a mano
+   en la web de GitHub antes de migrar staging por esta vía. Mientras
+   tanto, staging se migra desde un ordenador con credenciales de
+   Cloudflare:
+   `npx wrangler d1 execute araya-centro-control-d1-staging --remote --file=drizzle/<archivo> --config wrangler.staging.jsonc`,
+   una migración cada vez y en orden. No usar
+   `staging-provisionar.yml` para esto: reaplica la cadena entera y
+   falla sobre una base ya creada.
 3. **Staging primero en cada fase**: `staging-deploy.yml` desde la rama
    del PR + `staging-probar.yml`, y sólo después fusionar.
 
