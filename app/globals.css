@@ -13787,6 +13787,65 @@ button.financial-detail-row:focus-visible {
 .freshness-fresh { background: #2fbf87; }
 .freshness-aging { background: #e0a020; }
 .freshness-stale { background: #e05252; }
+.freshness-unknown { background: #8a8a84; }
+
+/* Aviso textual de frescura bajo la cifra del KPI / métrica: visible sin
+   abrir la ficha, con el corte y la edad reales. */
+.freshness-warning {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #8a5a12;
+}
+.freshness-warning-stale { color: #b32626; }
+.freshness-warning-unknown { color: #5f5f58; }
+
+/* Banner de frescura de sección (Finanzas, Ventas y cobranza). */
+.freshness-banner {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #e6d5af;
+  border-radius: 12px;
+  background: #fff8e9;
+  color: #6d4c10;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.freshness-banner-stale,
+.freshness-banner-unknown {
+  border-color: #efc3c3;
+  background: #fdf0f0;
+  color: #8c2323;
+}
+.freshness-banner-fresh {
+  border-color: #cfe6d8;
+  background: #f2f8f4;
+  color: #2f5c40;
+}
+
+/* Nota de estado calculado en la ficha de módulo/KPI. */
+.workspace-detail-status-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #5f5f58;
+}
+
+/* Aviso del agente cuando responde desde la base integrada. */
+.agent-base-warning {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid #efc3c3;
+  border-radius: 10px;
+  background: #fdf0f0;
+  color: #8c2323;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
 
 @media (prefers-contrast: more) {
   .freshness-dot {

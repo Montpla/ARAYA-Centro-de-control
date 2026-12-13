@@ -63,7 +63,12 @@ import {
 import { areaLabels, uploadStatusLabels } from "../../../lib/file-routing";
 import { AGENT_PROMPT_VERSION, AGENT_SYSTEM_PROMPT } from "../../../lib/agent-prompt";
 import { requireApiUser } from "../../../lib/access-control";
-import { CurrencyCode, DOP_TO_USD, FX_RATE_CUTOFF, formatMoney, formatMoneyMillions } from "../../../lib/currency";
+import { CurrencyCode, exchangeRateNote, formatMoney, formatMoneyMillions } from "../../../lib/currency";
+import {
+  AGENT_BASE_FALLBACK_WARNING,
+  AGENT_NO_LIVE_DATA_WARNING,
+  ensureAgentBaseWarning,
+} from "../../../lib/data-freshness";
 import {
   LiveDataValue,
   materializeLiveRoot,
@@ -234,16 +239,49 @@ function redactedAgentList<T>(key: string, value: readonly T[]) {
   return Array.isArray(redacted) ? redacted as unknown as T[] : [];
 }
 
-async function getLiveDataSnapshot(financeAccess: boolean) {
+type LiveSnapshot = Awaited<ReturnType<typeof readEffectiveLiveData>> & {
+  // Aviso visible cuando la respuesta sale de la base integrada: por fallo
+  // de lectura de datos vivos o porque aún no hay ninguno publicado. Sin
+  // esta bandera, el agente materializaba la base en silencio y respondía
+  // como si fueran datos actuales.
+  liveDataWarning: string | null;
+};
+
+async function getLiveDataSnapshot(financeAccess: boolean): Promise<LiveSnapshot> {
   try {
-    return await readEffectiveLiveData(financeAccess);
+    const live = await readEffectiveLiveData(financeAccess);
+    const hasLiveData = live.points.length > 0 || (live.latestEvent?.id ?? 0) > 0;
+    return { ...live, liveDataWarning: hasLiveData ? null : AGENT_NO_LIVE_DATA_WARNING };
   } catch {
-    return { values: {}, points: [], latestEvent: null, revision: 0 } as Awaited<ReturnType<typeof readEffectiveLiveData>>;
+    return {
+      values: {},
+      points: [],
+      latestEvent: null,
+      revision: 0,
+      liveDataWarning: AGENT_BASE_FALLBACK_WARNING,
+    } as LiveSnapshot;
   }
 }
 
 async function executeTool(name: ToolName, args: Record<string, unknown>, canAccessFinance: boolean) {
+  const result = await executeToolInner(name, args, canAccessFinance);
+  return result.liveDataWarning
+    ? { ...result.payload, avisoBaseIntegrada: result.liveDataWarning, datosVivosDisponibles: false }
+    : result.payload;
+}
+
+async function executeToolInner(name: ToolName, args: Record<string, unknown>, canAccessFinance: boolean) {
   const live = await getLiveDataSnapshot(canAccessFinance);
+  const payload = await executeToolPayload(name, args, canAccessFinance, live);
+  return { payload, liveDataWarning: live.liveDataWarning };
+}
+
+async function executeToolPayload(
+  name: ToolName,
+  args: Record<string, unknown>,
+  canAccessFinance: boolean,
+  live: LiveSnapshot,
+) {
   const spatial = materializeSpatialLiveData(live.values);
   const currentProjectSnapshot = spatial.projectSnapshot;
   const currentMonthlyPlan = spatial.monthlyPlan;
@@ -322,6 +360,10 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
     const latestEvent = live.latestEvent;
     return {
       revision: latestEvent?.id ?? 0,
+      datosVivosDisponibles: !live.liveDataWarning,
+      avisoBaseIntegrada: live.liveDataWarning,
+      // El refresco es transporte, no frescura: la edad real es el corte
+      // de cada procedencia.
       refreshedEverySeconds: 5,
       latestEvent,
       provenance: visiblePoints.map((point) => ({
@@ -427,7 +469,7 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
       totalAccounting: currentProjectSnapshot.cubicacionesAccounting,
       differenceAccountingMinusMeasured: currentProjectSnapshot.cubicacionesDifference,
       sourceCurrency: "DOP",
-      displayRule: `USD por defecto · 1 DOP = ${DOP_TO_USD} USD · corte ${FX_RATE_CUTOFF}`,
+      displayRule: `USD por defecto · ${exchangeRateNote("USD")}`,
     };
   }
   if (name === "get_commercial_status") {
@@ -439,8 +481,8 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
       models: currentSalesModels,
       locations: currentSalesLocations,
       arrears: currentArrearsBreakdown,
-      source: "Informe consolidado de junio y Excel financiero",
-      cutoff: "30/06/2026; morosidad actualizada al 06/07/2026",
+      source: "Informe comercial publicado (ver procedencia viva)",
+      cutoff: `${currentJuneReport.cutoff}; morosidad actualizada al ${currentJuneReport.collections.cutoff}`,
     };
   }
   if (name === "get_financial_status") {
@@ -480,7 +522,7 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
       },
       procurementQualityIssues: currentProcurementQualityIssues,
       sourceCurrency: "DOP, salvo importes comerciales identificados expresamente como USD",
-      displayRule: `USD por defecto · 1 DOP = ${DOP_TO_USD} USD · corte ${FX_RATE_CUTOFF}`,
+      displayRule: `USD por defecto · ${exchangeRateNote("USD")}`,
       source: "INFORME_JUN_2026_ARAYA_v1_1.xlsx, Datos para Informe Jun-26.xlsx, ARAYA_-Flujo I reprogramado.xlsx, comparativo de presupuesto Tipo A y estados oficiales de Fiduciaria Universal",
       cutoff: currentJuneReport.cutoff,
     };
@@ -562,6 +604,19 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
 
 async function fallbackAnswer(question: string, currency: CurrencyCode, canAccessFinance: boolean) {
   const live = await getLiveDataSnapshot(canAccessFinance);
+  const answer = await fallbackAnswerText(question, currency, canAccessFinance, live);
+  return {
+    answer: ensureAgentBaseWarning(answer, live.liveDataWarning),
+    liveDataWarning: live.liveDataWarning,
+  };
+}
+
+async function fallbackAnswerText(
+  question: string,
+  currency: CurrencyCode,
+  canAccessFinance: boolean,
+  live: LiveSnapshot,
+) {
   const currentProjectSnapshot = materializeSpatialLiveData(live.values).projectSnapshot;
   const currentAntonelyBalanceLines = materializeLiveRoot("antonelyBalanceLines", antonelyBalanceLines, live.values);
   const currentAntonelyCostAccounts = materializeLiveRoot("antonelyCostAccounts", antonelyCostAccounts, live.values);
@@ -595,7 +650,7 @@ async function fallbackAnswer(question: string, currency: CurrencyCode, canAcces
     ? currentJuneDataQualityIssues
     : redactedAgentList("juneDataQualityIssues", currentJuneDataQualityIssues);
   const normalized = question.toLowerCase();
-  const source = `\n\nFuentes: centro de datos ARAYA (${visibleDataSources.length} archivos autorizados) · corte principal ${currentProjectSnapshot.declaredCutoff} · versión viva ${live.latestEvent?.id ?? "base"}.`;
+  const source = `\n\nFuentes: centro de datos ARAYA (${visibleDataSources.length} archivos autorizados) · corte principal ${currentProjectSnapshot.declaredCutoff} · versión viva ${live.latestEvent?.id ?? "base (sin datos vivos)"}.`;
   const dopMillions = (value: number) => formatMoneyMillions(value, "DOP", currency);
   const usdValue = (value: number) => formatMoney(value, "USD", currency);
 
@@ -706,8 +761,10 @@ export async function POST(request: Request) {
       outputTokens: 0,
       estimatedCostUsdMicros: 0,
     });
+    const fallback = await fallbackAnswer(question, currency, auth.user.financeAccess);
     return Response.json({
-      answer: await fallbackAnswer(question, currency, auth.user.financeAccess),
+      answer: fallback.answer,
+      liveDataWarning: fallback.liveDataWarning ?? undefined,
       mode: "source-data-engine",
       promptVersion: AGENT_PROMPT_VERSION,
       estimatedCostUsdMicros: 0,
@@ -730,8 +787,10 @@ export async function POST(request: Request) {
       outputTokens: 0,
       estimatedCostUsdMicros: 0,
     });
+    const fallback = await fallbackAnswer(question, currency, auth.user.financeAccess);
     return Response.json({
-      answer: await fallbackAnswer(question, currency, auth.user.financeAccess),
+      answer: fallback.answer,
+      liveDataWarning: fallback.liveDataWarning ?? undefined,
       mode: "source-data-engine",
       promptVersion: AGENT_PROMPT_VERSION,
       budgetBlocked: budget.blocked,
@@ -747,6 +806,7 @@ export async function POST(request: Request) {
   const maxTurns = 2;
   const maxOutputTokens = 1_400;
   let totalUsage = emptyAiTokenUsage();
+  let liveDataWarning: string | null = null;
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
   let response = await fetchAgentResponse(
     {
@@ -793,7 +853,11 @@ export async function POST(request: Request) {
         estimatedCostUsdMicros,
       });
       return Response.json({
-        answer: extractOutputText(output) || "No tengo ese dato registrado.",
+        answer: ensureAgentBaseWarning(
+          extractOutputText(output) || "No tengo ese dato registrado.",
+          liveDataWarning,
+        ),
+        liveDataWarning: liveDataWarning ?? undefined,
         mode: "openai-luna",
         model,
         usage: totalUsage,
@@ -801,11 +865,17 @@ export async function POST(request: Request) {
         promptVersion: AGENT_PROMPT_VERSION,
       });
     }
-    const outputs = await Promise.all(calls.map(async (call) => ({
-      type: "function_call_output",
-      call_id: call.call_id,
-      output: JSON.stringify(await executeTool(call.name as ToolName, JSON.parse(call.arguments || "{}"), auth.user.financeAccess)),
-    })));
+    const outputs = await Promise.all(calls.map(async (call) => {
+      const toolResult = await executeTool(call.name as ToolName, JSON.parse(call.arguments || "{}"), auth.user.financeAccess) as Record<string, unknown>;
+      if (typeof toolResult.avisoBaseIntegrada === "string" && toolResult.avisoBaseIntegrada) {
+        liveDataWarning = toolResult.avisoBaseIntegrada;
+      }
+      return {
+        type: "function_call_output",
+        call_id: call.call_id,
+        output: JSON.stringify(toolResult),
+      };
+    }));
     if (turn + 1 >= maxTurns) break;
     response = await fetchAgentResponse(
       {

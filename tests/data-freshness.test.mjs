@@ -49,14 +49,17 @@ test("freshness prefers the data cutoff over the publication date", () => {
   assert.match(fallback.label, /sin corte declarado/);
 });
 
-test("freshness accepts Spanish cutoffs and subkeys, and takes the newest evidence", () => {
+test("freshness accepts Spanish cutoffs; subkeys alone are partial coverage, never fresh", () => {
   // dd/mm/aaaa es el formato de varios cortes declarados del proyecto.
   const spanish = readFreshness({ projectSnapshot: { cutoff: "30/06/2026" } }, ["projectSnapshot"], NOW);
   assert.equal(spanish.basis, "cutoff");
   assert.equal(spanish.ageDays, 45);
   assert.equal(spanish.level, "aging");
 
-  // Una raíz cubre sus subclaves, y entre varias gana la más reciente.
+  // Solo subclaves: la evidencia es la subclave más reciente, pero el
+  // resto de la raíz sigue siendo base integrada. Una evidencia menor y
+  // reciente no tiñe de actual el indicador completo (auditoría de
+  // frescura): cobertura parcial y nunca «al día».
   const nested = readFreshness(
     {
       "monthlyPlan.12.actual": { cutoff: daysAgo(60) },
@@ -67,16 +70,21 @@ test("freshness accepts Spanish cutoffs and subkeys, and takes the newest eviden
     NOW,
   );
   assert.equal(nested.ageDays, 5);
-  assert.equal(nested.level, "fresh");
+  assert.equal(nested.coverage, "partial");
+  assert.deepEqual(nested.partialKeys, ["monthlyPlan"]);
+  assert.equal(nested.level, "aging");
+  assert.match(nested.label, /base integrada/);
 });
 
-test("freshness stays silent instead of guessing when provenance is missing", () => {
-  // Preferimos no mostrar semáforo antes que atribuir a un KPI una
-  // procedencia que no es la suya: el valor de respaldo documental es
-  // legítimo, simplemente no tiene fecha viva que mostrar.
+test("missing provenance is declared as integrated base, not hidden", () => {
+  // Sin procedencia el valor procede de la base documental integrada y así
+  // se marca (histórico/base, no actual): esconder el aviso hacía pasar la
+  // semilla por dato actual.
   const missing = readFreshness({}, ["monthlyPlan"], NOW);
   assert.equal(missing.level, "unknown");
+  assert.equal(missing.coverage, "none");
   assert.equal(missing.ageDays, null);
+  assert.match(missing.label, /base documental integrada/);
 
   const unrelated = readFreshness({ buildings: { cutoff: daysAgo(1) } }, ["monthlyPlan"], NOW);
   assert.equal(unrelated.level, "unknown");
@@ -92,9 +100,10 @@ test("every KPI wired to the freshness dot maps to real live-data roots", async 
   const roots = new Set([...rootsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
   assert.ok(roots.size > 10, "no se pudieron leer las raíces vivas");
 
-  for (const [eyebrow, keys] of Object.entries(STAT_CARD_FRESHNESS_KEYS)) {
-    assert.ok(keys.length > 0, `${eyebrow} no declara ninguna clave`);
-    for (const key of keys) {
+  for (const [eyebrow, specs] of Object.entries(STAT_CARD_FRESHNESS_KEYS)) {
+    assert.ok(specs.length > 0, `${eyebrow} no declara ninguna clave`);
+    // Cada componente es una raíz o una lista de alternativas de raíces.
+    for (const key of specs.flatMap((spec) => (Array.isArray(spec) ? spec : [spec]))) {
       assert.ok(
         roots.has(key),
         `${eyebrow} apunta a "${key}", que no es una raíz de LIVE_DATA_ROOTS (el semáforo nunca se encendería)`,

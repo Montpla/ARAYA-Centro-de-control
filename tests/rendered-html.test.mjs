@@ -283,7 +283,7 @@ test("agent is source-grounded, guarded and evaluated", async () => {
   assert.match(route, /materializeLiveRoot/);
   assert.match(dashboard, /ARAYA Asistente/);
   assert.doesNotMatch(dashboard, /ARAYA Copilot/);
-  assert.match(prompt, /araya-asistente-v11-agente-ingesta/);
+  assert.match(prompt, /araya-asistente-v12-frescura-honesta/);
   assert.match(prompt, /Eres ARAYA Asistente/);
   assert.match(prompt, /No inventes cifras/);
   assert.match(prompt, /Consulta siempre las herramientas/);
@@ -536,8 +536,10 @@ test("all variable dashboard values use a versioned live-data layer with five-se
   assert.match(dashboard, /applyLiveValuesToTargets/);
   assert.match(dashboard, /const refreshAll = \(\) => \{/);
   assert.match(dashboard, /window\.setInterval\(refreshAll, 5_000\)/);
-  assert.match(dashboard, /Gráficas, cifras, porcentajes, cronograma y avance/);
-  assert.match(dashboard, /Tiempo real/);
+  // La cinta ya no promete «tiempo real»: muestra la antigüedad del
+  // último dato por su corte (syncRibbonText en lib/data-freshness).
+  assert.match(dashboard, /syncRibbonText\(\{/);
+  assert.doesNotMatch(dashboard, /Tiempo real ·/);
   assert.match(route, /publishLiveDataUpdates/);
   assert.match(route, /provenance/);
   assert.match(route, /refreshIntervalMs: 5_000/);
@@ -836,7 +838,7 @@ test("points three to eight add a live operational control room without autonomo
   assert.match(migration, /CREATE TABLE `control_action_activity`/);
   assert.match(migration, /CREATE TABLE `report_snapshots`/);
   assert.match(migration, /ALTER TABLE `uploaded_files` ADD `review_status`/);
-  assert.match(prompt, /araya-asistente-v11-agente-ingesta/);
+  assert.match(prompt, /araya-asistente-v12-frescura-honesta/);
   assert.match(prompt, /no crearlas, cerrarlas ni reasignarlas/);
   assert.match(styles, /\.control-room-shell/);
   assert.match(styles, /\.control-actions-layout/);
@@ -873,7 +875,7 @@ test("tablet and mobile mode provides navigation, camera, notifications, biometr
   assert.match(dashboard, /canInstall && \(/);
   assert.match(dashboard, /Instalar app/);
   assert.match(dashboard, /canInstall=\{Boolean\(installPrompt\)\}/);
-  assert.match(dashboard, /Modo sin conexión · solo lectura/);
+  assert.match(dashboard, /ribbonText\.headline/);
   // La prioridad del área de dirección es la sala operativa (antes vivía
   // apilada bajo el resumen con un ancla "#control-room-priority"; ahora es
   // su propia pestaña, así que el botón navega con onNavigate en vez de un
