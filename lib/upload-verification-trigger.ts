@@ -1,6 +1,7 @@
 import { getRequestExecutionContext } from "vinext/shims/request-context";
 import { getDb } from "../db";
 import { fileActivity } from "../db/schema";
+import { registrarError } from "./registro-errores";
 
 const REPO_OWNER = "Montpla";
 const REPO_NAME = "ARAYA-Centro-de-control";
@@ -11,11 +12,28 @@ const WORKFLOW_FILE = "verificar-carga.yml";
  * procesarse (.github/workflows/verificar-carga.yml, que espera a que acabe y
  * llama a /api/files/verification). Así un archivo subido desde la obra queda
  * revisado en minutos sin que nadie tenga que estar mirando el panel. Sin
- * GITHUB_ACTIONS_TOKEN no hace nada.
+ * GITHUB_ACTIONS_TOKEN no se dispara, pero queda registrado (log y
+ * fileActivity) en vez de fallar en silencio.
  */
 export function triggerUploadVerification(fileId: string) {
   const token = process.env.GITHUB_ACTIONS_TOKEN;
-  if (!token) return;
+  if (!token) {
+    // Sin token ya no se retorna en silencio: queda registrado en el log del
+    // Worker y en fileActivity, para que el atasco se vea donde se audita el
+    // expediente. Se devuelve la tarea para que las pruebas puedan esperarla.
+    const mensaje = "No se pudo pedir la verificación automática de la carga porque falta GITHUB_ACTIONS_TOKEN en el Worker.";
+    registrarError({ fileId, etapa: "disparo_verificacion_sin_token", motivo: mensaje });
+    const tareaSinToken = getDb().insert(fileActivity).values({
+      fileId,
+      eventType: "verificacion_no_disparada",
+      message: mensaje,
+      actorEmail: "sistema@araya",
+      actorName: "Disparo automático",
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_verificacion_sin_token_registro_actividad", motivo: error }));
+    const contextoSinToken = getRequestExecutionContext();
+    if (contextoSinToken) contextoSinToken.waitUntil(tareaSinToken);
+    return tareaSinToken;
+  }
   const task = (async () => {
     let mensaje = "";
     try {
@@ -47,7 +65,7 @@ export function triggerUploadVerification(fileId: string) {
       message: mensaje,
       actorEmail: "sistema@araya",
       actorName: "Disparo automático",
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId, etapa: "disparo_verificacion_registro_actividad", motivo: error }));
   })();
   const context = getRequestExecutionContext();
   if (context) context.waitUntil(task);
