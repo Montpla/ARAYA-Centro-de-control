@@ -233,28 +233,36 @@ export async function selectLivePointCutoffs(
 }
 
 export const SELECT_LIVE_POINT_SOURCES_SQL = `
-SELECT key, cutoff, source_name AS sourceName
-FROM live_data_points
-WHERE key IN (
+SELECT
+  point.key,
+  point.cutoff,
+  point.source_name AS sourceName,
+  COALESCE(file.detected_profiles_json, '') AS detectedProfilesJson
+FROM live_data_points AS point
+LEFT JOIN uploaded_files AS file ON file.id = point.source_file_id
+WHERE point.key IN (
   SELECT CAST(value AS TEXT) FROM json_each(?)
 )
 `;
 
 /**
  * Corte y documento de origen con que está publicado cada clave: lo usan las
- * reglas de prioridad entre fuentes (lib/source-precedence.ts).
+ * reglas de prioridad entre fuentes (lib/source-precedence.ts). Trae también
+ * los tipos detectados por contenido del archivo de origen (Fase 3); en el
+ * histórico sin huella viene vacío y la prioridad cae al nombre.
  */
 export async function selectLivePointSources(
   database: D1JsonDatabase,
   keys: readonly string[],
 ) {
-  if (!keys.length) return [] as Array<{ key: string; cutoff: string; sourceName: string }>;
+  type Row = { key: string; cutoff: string; sourceName: string; detectedProfilesJson: string };
+  if (!keys.length) return [] as Row[];
   const payload = encodeBoundedJsonArray(keys, {
     label: "La consulta de fuentes publicadas",
     maxItems: MAX_DOCUMENT_PROPOSALS,
   });
   const result = await database.prepare(SELECT_LIVE_POINT_SOURCES_SQL).bind(payload).all();
-  return (result.results ?? []) as Array<{ key: string; cutoff: string; sourceName: string }>;
+  return (result.results ?? []) as Row[];
 }
 
 export async function deleteExpiredReviewReservations(

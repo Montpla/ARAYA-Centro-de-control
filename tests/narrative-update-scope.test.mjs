@@ -45,3 +45,18 @@ test("cada fila de la serie semanal toma la forma exacta del contrato", async ()
   const update = prepare({ key: "safetyWeeklySeries", value: [{ cutoff: "2026-11-21", hoursWeek: "13.800" }], area: "seguridad", cutoff: "2026-11-21", sourceCurrency: "DOP", sourceName: "x" });
   assert.equal(update.value[0].hoursWeek, 13800);
 });
+
+test("el alcance narrativo sigue al tipo detectado, no al nombre", async () => {
+  const { projectCutoffSourceAllowed } = await import("../lib/narrative-update-scope.ts");
+  // Informe renombrado: su Seguridad mensual sigue siendo resumen mensual
+  // y no sustituye la serie semanal.
+  const updates = [{ key: "safetyMetrics", value: [{ label: "Observaciones", value: "43", detail: "Periodo mensual" }], cutoff: "2026-10-31" }];
+  assert.deepEqual(
+    executiveSafetySummary(updates, "documento-octubre.pptx", ["informe-ejecutivo"]),
+    { metrics: updates[0].value, cutoff: "2026-10-31" },
+  );
+  assert.equal(complementaryNarrativeUpdateAllowed("safetyWeeklySeries", "documento.pptx", ["safetyMetrics"], ["informe-ejecutivo"]), false);
+  // Reporte de Seguridad renombrado: tampoco fija el corte de la obra.
+  assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "planificacion", "documento.pdf", ["seguridad-semanal"]), false);
+  assert.equal(projectCutoffSourceAllowed("projectSnapshot.declaredCutoff", "planificacion", "documento.pptx", ["informe-ejecutivo"]), true);
+});

@@ -187,6 +187,14 @@ export const uploadedFiles = sqliteTable(
     projectId: text("project_id").notNull().default("araya"),
     documentType: text("document_type").notNull().default("documento_general"),
     detectedPeriod: text("detected_period").notNull().default(""),
+    // Tipos reconocidos por el contenido (Fase 3, lib/document-fingerprint.ts):
+    // JSON de [{id, evidence, strength}]. Vacío en el histórico anterior a
+    // la huella; la prioridad cae entonces al nombre, como hasta ahora.
+    detectedProfilesJson: text("detected_profiles_json").notNull().default(""),
+    // Procedencia del corte de detectedPeriod: declarado | contenido |
+    // nombre | descripcion | sin_corte. "" en expedientes anteriores a la
+    // migración 0034, cuya procedencia no se conoce y no se inventa.
+    cutoffSource: text("cutoff_source").notNull().default(""),
     extractionMode: text("extraction_mode").notNull().default("asistida"),
     extractionConfidence: real("extraction_confidence").notNull().default(0),
     extractionSummary: text("extraction_summary").notNull().default(""),

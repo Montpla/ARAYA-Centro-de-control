@@ -1,11 +1,7 @@
 import { requireApiUser } from "../../../lib/access-control";
 import { conditionalJson } from "../../../lib/conditional-json";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
-import {
-  LiveDataUpdate,
-  isFinancialLiveKey,
-  requiresFinanceAccessForArea,
-} from "../../../lib/live-data";
+import { LiveDataUpdate } from "../../../lib/live-data";
 import {
   normalizeLiveDataUpdates,
   publishLiveDataUpdates,
@@ -109,15 +105,9 @@ export async function POST(request: Request) {
     return Response.json({ error: message }, { status: 400 });
   }
 
-  const hasProtectedUpdate = normalized.some((update) =>
-    requiresFinanceAccessForArea(update.area) || isFinancialLiveKey(update.key));
-  if (!auth.user.financeAccess && hasProtectedUpdate) {
-    return Response.json(
-      { error: "No tienes permiso para publicar datos financieros o comerciales." },
-      { status: 403 },
-    );
-  }
-
+  // Publicación por grupos: una clave financiera sin permiso, inválida o de
+  // corte anterior se aparta con su motivo y el resto se publica. Si no se
+  // acepta ninguna, la respuesta es el error con los motivos por clave.
   try {
     const event = await publishLiveDataUpdates({
       normalized,
@@ -128,9 +118,16 @@ export async function POST(request: Request) {
       sourceName: payload.sourceName,
       message: payload.message,
     });
+    if (!event.publicadas.length) {
+      return Response.json({
+        error: `Ningún dato se publicó. ${event.rechazadas.map((r) => `${r.clave}: ${r.motivo}`).join(" · ")}`,
+        publicadas: event.publicadas,
+        rechazadas: event.rechazadas,
+      }, { status: 400 });
+    }
     return Response.json({
       event: publicEvent({
-        id: event.id,
+        id: event.id as number,
         sourceFileId: event.sourceFileId,
         sourceName: event.sourceName,
         area: event.area,
@@ -140,7 +137,11 @@ export async function POST(request: Request) {
         actorName: event.actorName,
         createdAt: event.createdAt,
       }),
-      message: `${normalized.length} datos actualizados. Todas las pantallas recibirán la versión ${event.id} en menos de cinco segundos.`,
+      publicadas: event.publicadas,
+      rechazadas: event.rechazadas,
+      message: event.rechazadas.length
+        ? `${event.publicadas.length} de ${normalized.length} datos actualizados en la versión ${event.id}; ${event.rechazadas.length} rechazada(s) con diagnóstico.`
+        : `${normalized.length} datos actualizados. Todas las pantallas recibirán la versión ${event.id} en menos de cinco segundos.`,
     }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "No se pudo actualizar la fuente viva.";

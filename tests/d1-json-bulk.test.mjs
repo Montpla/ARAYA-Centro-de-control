@@ -7,6 +7,7 @@ import {
   deleteExpiredReviewReservations,
   encodeBoundedJsonArray,
   selectLivePointCutoffs,
+  selectLivePointSources,
   selectLivePointValues,
   upsertDocumentProposalRows,
   upsertNotificationReceiptRows,
@@ -228,4 +229,34 @@ test("selectLivePointCutoffs devuelve el corte publicado de cada clave pedida", 
   const rows = await selectLivePointCutoffs(d1.binding, ["safetyMetrics", "no-existe"]);
   assert.deepEqual(rows.map((row) => ({ ...row })), [{ key: "safetyMetrics", cutoff: "2026-10-31" }]);
   assert.deepEqual(await selectLivePointCutoffs(d1.binding, []), []);
+});
+
+test("las fuentes publicadas traen la huella guardada de su archivo (Fase 3)", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(`
+    CREATE TABLE live_data_points (
+      key TEXT PRIMARY KEY, cutoff TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '', source_file_id TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE uploaded_files (
+      id TEXT PRIMARY KEY, detected_profiles_json TEXT NOT NULL DEFAULT ''
+    );
+    INSERT INTO uploaded_files (id, detected_profiles_json) VALUES
+      ('file-cubicacion', '[{"id":"cubicacion","evidence":"carátula","strength":"fuerte"}]'),
+      ('file-historico', '');
+    INSERT INTO live_data_points (key, cutoff, source_name, source_file_id) VALUES
+      ('buildings.3.progress', '2026-11-30', 'documento.xlsx', 'file-cubicacion'),
+      ('buildings.4.progress', '2026-10-31', 'Cubicacion_11_Araya_Oct.xlsx', 'file-historico'),
+      ('buildings.5.progress', '2026-10-31', 'manual', '');
+  `);
+  const { binding } = countedD1(database);
+  const filas = await selectLivePointSources(binding, [
+    "buildings.3.progress", "buildings.4.progress", "buildings.5.progress",
+  ]);
+  const porClave = new Map(filas.map((fila) => [fila.key, fila]));
+  assert.match(porClave.get("buildings.3.progress").detectedProfilesJson, /"cubicacion"/);
+  // Histórico sin huella y dato manual: vacío, la prioridad cae al nombre.
+  assert.equal(porClave.get("buildings.4.progress").detectedProfilesJson, "");
+  assert.equal(porClave.get("buildings.5.progress").detectedProfilesJson, "");
+  database.close();
 });

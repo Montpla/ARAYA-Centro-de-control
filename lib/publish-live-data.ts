@@ -10,9 +10,9 @@ import { readEffectiveLiveData } from "./effective-live-data";
 import {
   CanonicalPublicationPoint,
   planStalePublicationRecovery,
-  publicationKeyConflict,
 } from "./live-data-publication-recovery";
 import {
+  LiveDataMap,
   LiveDataUpdate,
   isCommercialLiveKey,
   isCutoffOlder,
@@ -22,19 +22,28 @@ import {
   requiresFinanceAccessForArea,
   requiresFinanceAccessForDocument,
 } from "./live-data";
-import { assertLiveDataContracts } from "./live-data-contract";
+import {
+  MotivoRechazo,
+  compareContractKeys,
+  validateLiveDataContract,
+} from "./live-data-contract";
 import { ACCUMULATING_SERIES_KEYS } from "./accumulating-series";
-import { verifyPublishedLiveData } from "./post-publish-verification";
+import {
+  PublicationVerification,
+  verifyPublishedLiveData,
+} from "./post-publish-verification";
 
 const MAX_UPDATES = 250;
 const MAX_VALUE_SIZE = 250_000;
 const MAX_ATOMIC_PUBLICATION_STATEMENTS = 20;
 const MAX_ATOMIC_JSON_BYTES = 1_800_000;
 
-function expectedAtomicPublicationStatementCount(hasReviewClosure: boolean) {
+function expectedAtomicPublicationStatementCount(hasReviewClosure: boolean, extraStatements = 0) {
   // Nine set-based statements publish any batch from 1 to MAX_UPDATES rows.
   // Review closure adds five more statements, independently of row count.
-  return hasReviewClosure ? 14 : 9;
+  // Group publication adds at most two: the rejected-keys diagnostic in
+  // file_activity and their motivos in the proposals' notes.
+  return (hasReviewClosure ? 14 : 9) + extraStatements;
 }
 
 export type LiveDataActor = {
@@ -136,17 +145,6 @@ function isConcurrentPublicationRejection(error: unknown) {
   return /unique constraint failed/i.test(message) && /live_data_events/i.test(message);
 }
 
-function assertUniqueUpdateKeys(updates: Array<Pick<NormalizedLiveDataUpdate, "key">>) {
-  const conflict = publicationKeyConflict(updates.map((update) => update.key));
-  if (!conflict) return;
-  if (conflict.duplicate) {
-    throw new Error(`La clave ${conflict.duplicate} aparece más de una vez en la misma publicación.`);
-  }
-  throw new Error(
-    `La publicación no puede mezclar ${conflict.ancestor} con su ruta hija ${conflict.descendant}; envía una sola representación.`,
-  );
-}
-
 export function normalizeLiveDataUpdates(input: {
   updates: LiveDataUpdate[];
   area?: string;
@@ -178,7 +176,8 @@ export function normalizeLiveDataUpdates(input: {
       valueType: liveValueType(update.value),
     } satisfies NormalizedLiveDataUpdate;
   });
-  assertUniqueUpdateKeys(normalized);
+  // Sin comprobación de duplicados aquí: la publicación por grupos aparta
+  // la clave repetida o en conflicto con su motivo y publica el resto.
   return normalized;
 }
 
@@ -335,6 +334,336 @@ async function settleFailedPreparingEvent(eventId: number) {
   return null;
 }
 
+// Publicación por grupos (Fase 3): cada clave se valida secuencialmente
+// contra el estado vigente más las ya aceptadas del lote. Una clave inválida,
+// de corte anterior, duplicada, en conflicto antepasado/hija o financiera sin
+// permiso se aparta con su motivo y no arrastra al resto; el grupo aceptado
+// se publica en el mismo batch atómico D1 de siempre (CAS e invariantes
+// intactos). Si ninguna se acepta no se crea evento y, si hay cierre de
+// revisión, las propuestas se cierran como descartadas con su motivo.
+
+export type ClaveRechazada = {
+  clave: string;
+  codigo: string;
+  motivo: string;
+  motivos: MotivoRechazo[];
+};
+
+export type ResultadoPublicacion = Omit<typeof liveDataEvents.$inferSelect, "id"> & {
+  id: number | null;
+  verification: PublicationVerification | null;
+  publicadas: string[];
+  rechazadas: ClaveRechazada[];
+};
+
+function esCorteAnterior(
+  update: NormalizedLiveDataUpdate,
+  existing: { cutoff: string } | undefined,
+) {
+  // Una corrección manual explícita (sin archivo detrás) sabe lo que hace;
+  // el reproceso automático de un expediente antiguo no. Ese es exactamente
+  // el patrón que dejó "safetyMetrics" clavado en la semana del 10 al 15 de
+  // agosto mientras archivos más nuevos ya habían publicado la del 31.
+  if (update.sourceName === "Actualización manual") return false;
+  // La serie semanal acumula una fila por reporte: una semana anterior
+  // también entra (lib/accumulating-series.ts).
+  if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
+  // Una sección con el mismo nombre acumula lo que trae cada archivo,
+  // también de una semana anterior (lib/accumulating-sections.ts).
+  if (/^discoveredSections\.\d+$/.test(update.key)) return false;
+  return existing ? isCutoffOlder(update.cutoff, existing.cutoff) : false;
+}
+
+function particionarPublicacion(input: {
+  normalized: NormalizedLiveDataUpdate[];
+  actor: LiveDataActor;
+  currentValues: LiveDataMap;
+  pointSnapshots: Map<string, { cutoff: string }>;
+  protectedFileIds: Set<string>;
+  sourceFileId?: string;
+}): { aceptadas: NormalizedLiveDataUpdate[]; rechazadas: ClaveRechazada[] } {
+  const workingValues: LiveDataMap = { ...input.currentValues };
+  const aceptadas: Array<{ update: NormalizedLiveDataUpdate; indice: number }> = [];
+  const rechazadas: Array<{ rechazada: ClaveRechazada; indice: number }> = [];
+  const clavesVistas = new Set<string>();
+  const ordenadas = input.normalized
+    .map((update, indice) => ({ update, indice }))
+    .sort((left, right) => compareContractKeys(left.update.key, right.update.key));
+
+  for (const { update, indice } of ordenadas) {
+    const rechazar = (codigo: string, motivo: string, motivos?: MotivoRechazo[]) => {
+      rechazadas.push({
+        indice,
+        rechazada: {
+          clave: update.key,
+          codigo,
+          motivo,
+          motivos: motivos ?? [{ codigo, ruta: update.key, mensaje: motivo }],
+        },
+      });
+    };
+    if (clavesVistas.has(update.key)) {
+      rechazar(
+        "clave_duplicada",
+        `La clave ${update.key} aparece más de una vez en la misma publicación; se conserva la primera.`,
+      );
+      continue;
+    }
+    clavesVistas.add(update.key);
+    const conflicto = aceptadas.find(({ update: aceptada }) =>
+      update.key.startsWith(`${aceptada.key}.`) || aceptada.key.startsWith(`${update.key}.`));
+    if (conflicto) {
+      rechazar(
+        "ruta_en_conflicto",
+        `La publicación no puede mezclar ${conflicto.update.key} con su ruta relacionada ${update.key}; se conserva la primera representación.`,
+      );
+      continue;
+    }
+    const sourceFileId = update.sourceFileId || String(input.sourceFileId ?? "");
+    if (input.actor.financeAccess !== true && (
+      requiresFinanceAccessForArea(update.area) ||
+      isFinancialLiveKey(update.key) ||
+      input.protectedFileIds.has(sourceFileId)
+    )) {
+      rechazar(
+        "sin_permiso_financiero",
+        `La clave ${update.key} contiene datos financieros o comerciales y requiere autorización expresa.`,
+      );
+      continue;
+    }
+    const existing = input.pointSnapshots.get(update.key);
+    if (esCorteAnterior(update, existing)) {
+      rechazar(
+        "corte_anterior",
+        `su corte es anterior al ya publicado (corte ${update.cutoff} frente a ${existing?.cutoff}); se conserva el vigente`,
+      );
+      continue;
+    }
+    const contrato = validateLiveDataContract(update.key, update.valueJson, workingValues);
+    if (!contrato.valid) {
+      rechazar(
+        contrato.motivos[0].codigo,
+        contrato.motivos.map((motivo) => motivo.mensaje).join(" "),
+        contrato.motivos,
+      );
+      continue;
+    }
+    aceptadas.push({ update, indice });
+    workingValues[update.key] = JSON.parse(update.valueJson) as LiveDataMap[string];
+  }
+
+  return {
+    aceptadas: aceptadas.sort((a, b) => a.indice - b.indice).map(({ update }) => update),
+    rechazadas: rechazadas.sort((a, b) => a.indice - b.indice).map(({ rechazada }) => rechazada),
+  };
+}
+
+// Formato de file_activity «datos_descartados» que ya lee la verificación de
+// cargas: «N por <motivo>: clave, clave · ...». El motivo va sin «: » ni
+// « · » para que el lector no confunda el separador con el texto.
+function mensajeDatosDescartados(rechazadas: ClaveRechazada[]) {
+  const agrupadas = new Map<string, string[]>();
+  for (const rechazada of rechazadas) {
+    const motivo = rechazada.motivo.replace(/: /g, " — ").replace(/ · /g, ", ");
+    agrupadas.set(motivo, [...(agrupadas.get(motivo) ?? []), rechazada.clave]);
+  }
+  return [...agrupadas.entries()]
+    .map(([motivo, claves]) => `${claves.length} por ${motivo}: ${claves.slice(0, 12).join(", ")}${claves.length > 12 ? " …" : ""}`)
+    .join(" · ")
+    .slice(0, 1900);
+}
+
+function resumenRechazadas(rechazadas: ClaveRechazada[]) {
+  return rechazadas
+    .map((rechazada) => `${rechazada.clave}: ${rechazada.motivo}`)
+    .join(" · ")
+    .slice(0, 1000);
+}
+
+// Cierre de revisión sin publicación: ninguna clave se aceptó, así que no se
+// crea evento de datos vivos, pero las propuestas no quedan pendientes para
+// siempre: se descartan con su motivo en notes, la revisión se cierra y el
+// expediente queda integrado con diagnóstico, todo en un batch atómico. El
+// centinela es una propuesta transitoria cuya clave primaria hace de guarda
+// de invariantes (como failedInvariantStatement con el evento) y se borra en
+// el mismo batch: no queda rastro si el batch confirma.
+async function cerrarRevisionSinPublicacion(input: {
+  closure: LiveDataReviewClosure;
+  rechazadas: ClaveRechazada[];
+  actor: LiveDataActor;
+  fileSnapshot: UploadedFileSnapshot;
+  updatedAt: string;
+  diagnosticoDescartadas?: boolean;
+}) {
+  const database = getAtomicD1();
+  const { closure, rechazadas, actor, fileSnapshot, updatedAt } = input;
+  const sentinelId = `cierre-sin-publicacion:${closure.fileId}:${closure.proposalGeneration}`;
+  const notasJson = JSON.stringify(rechazadas.map((rechazada) => ({
+    clave: rechazada.clave,
+    nota: rechazada.motivo.slice(0, 1000),
+  })));
+  const notaCierre = `${closure.note} Ningún dato se publicó: ${resumenRechazadas(rechazadas)}`.slice(0, 1000);
+  const invariant = (conditionSql: string, ...values: D1Bindable[]) => statement(
+    database,
+    `INSERT INTO document_data_proposals (id, file_id, generation, key, value_json, value_type)
+     SELECT ?, ?, ?, '__cierre_sin_publicacion__', 'null', 'null'
+     WHERE NOT (${conditionSql})`,
+    sentinelId,
+    closure.fileId,
+    closure.proposalGeneration,
+    ...values,
+  );
+  const statements: AtomicD1Statement[] = [
+    statement(
+      database,
+      `INSERT INTO document_data_proposals (id, file_id, generation, key, value_json, value_type, status)
+       VALUES (?, ?, ?, '__cierre_sin_publicacion__', 'null', 'null', 'centinela')`,
+      sentinelId,
+      closure.fileId,
+      closure.proposalGeneration,
+    ),
+    statement(
+      database,
+      `UPDATE document_data_proposals AS propuesta
+       SET notes = notas.nota, updated_at = ?
+       FROM (
+         SELECT json_extract(item.value, '$.clave') AS clave,
+                json_extract(item.value, '$.nota') AS nota
+         FROM json_each(?) AS item
+       ) AS notas
+       WHERE propuesta.file_id = ? AND propuesta.generation = ?
+         AND propuesta.key = notas.clave AND propuesta.status = 'pendiente'`,
+      updatedAt,
+      notasJson,
+      closure.fileId,
+      closure.proposalGeneration,
+    ),
+    statement(
+      database,
+      `UPDATE document_data_proposals
+       SET status = 'descartado_automatico', updated_at = ?
+       WHERE file_id = ? AND generation = ? AND status = 'pendiente'`,
+      updatedAt,
+      closure.fileId,
+      closure.proposalGeneration,
+    ),
+    invariant(
+      `NOT EXISTS (
+         SELECT 1 FROM document_data_proposals
+         WHERE file_id = ? AND generation = ? AND status = 'pendiente'
+       ) AND (
+         SELECT COUNT(*) FROM document_data_proposals
+         WHERE file_id = ? AND generation = ? AND status = 'descartado_automatico'
+       ) = ?`,
+      closure.fileId,
+      closure.proposalGeneration,
+      closure.fileId,
+      closure.proposalGeneration,
+      closure.proposalCount,
+    ),
+  ];
+  if (closure.mode === "reservation") {
+    statements.push(statement(
+      database,
+      `UPDATE file_reviews
+       SET action = ?, note = ?, proposal_count = ?, publication_revision = NULL,
+           claimed_at = '', lease_expires_at = ''
+       WHERE id = ? AND file_id = ? AND action = ?`,
+      closure.completedAction,
+      notaCierre,
+      closure.proposalCount,
+      closure.reservationId,
+      closure.fileId,
+      closure.processingAction,
+    ));
+    statements.push(invariant(
+      `EXISTS (
+         SELECT 1 FROM file_reviews
+         WHERE id = ? AND file_id = ? AND action = ? AND publication_revision IS NULL
+       )`,
+      closure.reservationId,
+      closure.fileId,
+      closure.completedAction,
+    ));
+  } else {
+    statements.push(statement(
+      database,
+      `INSERT OR IGNORE INTO file_reviews (
+         file_id, action, note, proposal_count, publication_revision,
+         request_key, actor_email, actor_name, created_at
+       ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+      closure.fileId,
+      closure.completedAction,
+      notaCierre,
+      closure.proposalCount,
+      closure.requestKey,
+      actor.email,
+      actor.displayName,
+      updatedAt,
+    ));
+    statements.push(invariant(
+      `EXISTS (
+         SELECT 1 FROM file_reviews
+         WHERE file_id = ? AND request_key = ? AND action = ?
+       )`,
+      closure.fileId,
+      closure.requestKey,
+      closure.completedAction,
+    ));
+  }
+  statements.push(statement(
+    database,
+    `UPDATE uploaded_files
+     SET status = 'integrado', processing_stage = 'sincronizado',
+         processing_progress = 100, processing_summary = ?, requires_review = 0,
+         review_status = 'aprobado_con_alertas', reviewed_by_email = ?,
+         reviewed_by_name = ?, reviewed_at = ?, updated_at = ?
+     WHERE id = ? AND deleted_at = ''
+       AND publication_revision IS ? AND updated_at = ?`,
+    `Ningún dato se publicó; ${rechazadas.length} clave(s) rechazada(s) con diagnóstico. ${resumenRechazadas(rechazadas)}`.slice(0, 1000),
+    actor.email,
+    actor.displayName,
+    updatedAt,
+    updatedAt,
+    closure.fileId,
+    fileSnapshot.publicationRevision ?? null,
+    fileSnapshot.updatedAt,
+  ));
+  statements.push(invariant(
+    `EXISTS (
+       SELECT 1 FROM uploaded_files
+       WHERE id = ? AND deleted_at = '' AND updated_at = ?
+         AND review_status = 'aprobado_con_alertas'
+     )`,
+    closure.fileId,
+    updatedAt,
+  ));
+  if (input.diagnosticoDescartadas !== false) {
+    statements.push(statement(
+      database,
+      `INSERT INTO file_activity (
+         file_id, event_type, message, actor_email, actor_name, created_at
+       ) VALUES (?, 'datos_descartados', ?, ?, ?, ?)`,
+      closure.fileId,
+      mensajeDatosDescartados(rechazadas),
+      actor.email,
+      actor.displayName,
+      updatedAt,
+    ));
+  }
+  statements.push(statement(
+    database,
+    "DELETE FROM document_data_proposals WHERE id = ?",
+    sentinelId,
+  ));
+  try {
+    await database.batch(statements);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    throw new Error(`No se pudo cerrar la revisión sin publicación: ${message}`);
+  }
+}
+
 export async function publishLiveDataUpdates(input: {
   normalized: NormalizedLiveDataUpdate[];
   actor: LiveDataActor;
@@ -348,9 +677,12 @@ export async function publishLiveDataUpdates(input: {
   monetaryAudit?: unknown;
   sourceAuthority?: unknown;
   affectedViews?: string[];
-}) {
+  // La ingesta automática fusiona las rechazadas con su propio diagnóstico
+  // previo en un solo datos_descartados; el resto de llamantes deja que la
+  // publicación lo escriba.
+  diagnosticoDescartadas?: boolean;
+}): Promise<ResultadoPublicacion> {
   if (!input.normalized.length) throw new Error("No hay cambios preparados para publicar.");
-  assertUniqueUpdateKeys(input.normalized);
   const db = getDb();
   const linkedFileIds = [...new Set([
     ...input.normalized.map((update) => update.sourceFileId),
@@ -366,7 +698,6 @@ export async function publishLiveDataUpdates(input: {
         )`)
       : Promise.resolve([] as UploadedFileSnapshot[]),
   ]);
-  assertLiveDataContracts(input.normalized, currentLiveData.values);
   if (fileRows.length !== linkedFileIds.length) {
     throw new Error("Uno de los archivos de origen ya no existe; no se publicara ningun dato.");
   }
@@ -374,42 +705,8 @@ export async function publishLiveDataUpdates(input: {
   if (unavailableFile) {
     throw new Error(`El archivo ${unavailableFile.id} esta eliminado; restauralo antes de publicar sus datos.`);
   }
-  const protectedUpdate = input.normalized.find((update) =>
-    requiresFinanceAccessForArea(update.area) || isFinancialLiveKey(update.key));
-  const protectedFile = fileRows.find((file) =>
-    requiresFinanceAccessForDocument(file.area, file.documentType));
-  if ((protectedUpdate || protectedFile) && input.actor.financeAccess !== true) {
-    throw new Error("La publicación contiene datos financieros o comerciales y requiere autorización expresa.");
-  }
-  const requestedEventArea = String(input.area ?? input.normalized[0].area).slice(0, 80);
-  const hasCommercialContent = input.normalized.some((update) => isCommercialLiveKey(update.key)) ||
-    fileRows.some((file) => file.area === "comercial" || file.documentType === "ventas_cobranza");
-  const publicationProtected = Boolean(protectedUpdate || protectedFile);
-  const eventArea = publicationProtected && !requiresFinanceAccessForArea(requestedEventArea)
-    ? hasCommercialContent ? "comercial" : "finanzas"
-    : requestedEventArea;
   const pointSnapshots = new Map(pointRows.map((row) => [row.key, row]));
   const fileSnapshots = new Map(fileRows.map((row) => [row.id, row]));
-  // Una corrección manual explícita (sin archivo detrás) sabe lo que hace;
-  // el reproceso automático de un expediente antiguo no. Ese es exactamente
-  // el patrón que dejó "safetyMetrics" clavado en la semana del 10 al 15 de
-  // agosto mientras archivos más nuevos ya habían publicado la del 31.
-  const cutoffRegression = input.normalized.find((update) => {
-    if (update.sourceName === "Actualización manual") return false;
-    // La serie semanal acumula una fila por reporte: una semana anterior
-    // también entra (lib/accumulating-series.ts).
-    if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
-    if (/^discoveredSections\.\d+$/.test(update.key)) return false;
-    const existing = pointSnapshots.get(update.key);
-    return existing ? isCutoffOlder(update.cutoff, existing.cutoff) : false;
-  });
-  if (cutoffRegression) {
-    const existing = pointSnapshots.get(cutoffRegression.key);
-    throw new Error(
-      `${cutoffRegression.key} declara el corte ${cutoffRegression.cutoff}, anterior al que ya está publicado ` +
-      `(${existing?.cutoff}); no se publicará nada de este lote para evitar una regresión.`,
-    );
-  }
   if (input.reviewClosure) {
     const closureFile = fileSnapshots.get(input.reviewClosure.fileId);
     if (!closureFile || closureFile.proposalGeneration !== input.reviewClosure.proposalGeneration) {
@@ -429,11 +726,87 @@ export async function publishLiveDataUpdates(input: {
       }
     }
   }
-  const updatePayloadJson = JSON.stringify(input.normalized.map((update) => ({
+  const protectedFileIds = new Set(
+    input.actor.financeAccess === true
+      ? []
+      : fileRows
+        .filter((file) => requiresFinanceAccessForDocument(file.area, file.documentType))
+        .map((file) => file.id),
+  );
+  const { aceptadas, rechazadas } = particionarPublicacion({
+    normalized: input.normalized,
+    actor: input.actor,
+    currentValues: currentLiveData.values,
+    pointSnapshots,
+    protectedFileIds,
+    sourceFileId: input.sourceFileId,
+  });
+  const updatedAt = new Date().toISOString();
+
+  if (!aceptadas.length) {
+    if (input.reviewClosure) {
+      const closureFile = fileSnapshots.get(input.reviewClosure.fileId);
+      if (closureFile) {
+        await cerrarRevisionSinPublicacion({
+          closure: input.reviewClosure,
+          rechazadas,
+          actor: input.actor,
+          fileSnapshot: closureFile,
+          updatedAt,
+          diagnosticoDescartadas: input.diagnosticoDescartadas,
+        });
+      }
+    }
+    return {
+      id: null,
+      sourceFileId: String(input.sourceFileId ?? input.normalized[0].sourceFileId).slice(0, 80),
+      sourceName: String(input.sourceName ?? input.normalized[0].sourceName).slice(0, 255),
+      area: String(input.area ?? input.normalized[0].area).slice(0, 80),
+      cutoff: String(input.cutoff ?? input.normalized[0].cutoff).slice(0, 40),
+      changeCount: 0,
+      message: `Ningún dato se publicó: ${rechazadas.length} clave(s) rechazada(s) con diagnóstico.`,
+      financialValidationJson: "",
+      monetaryAuditJson: "",
+      sourceAuthorityJson: "",
+      affectedViewsJson: "",
+      verificationJson: "",
+      status: "sin_publicacion",
+      actorEmail: input.actor.email,
+      actorName: input.actor.displayName,
+      createdAt: updatedAt,
+      verification: null,
+      publicadas: [],
+      rechazadas,
+    };
+  }
+
+  const acceptedFileIds = [...new Set([
+    ...aceptadas.map((update) => update.sourceFileId),
+    ...(input.reviewClosure ? [input.reviewClosure.fileId] : []),
+    ...(input.sourceFileId && aceptadas.every((update) => !update.sourceFileId)
+      ? [input.sourceFileId]
+      : []),
+  ].filter(Boolean))];
+  const protectedUpdate = aceptadas.find((update) =>
+    requiresFinanceAccessForArea(update.area) || isFinancialLiveKey(update.key));
+  const protectedFile = acceptedFileIds
+    .map((fileId) => fileSnapshots.get(fileId))
+    .find((file) => file && requiresFinanceAccessForDocument(file.area, file.documentType));
+  const requestedEventArea = String(input.area ?? aceptadas[0].area).slice(0, 80);
+  const hasCommercialContent = aceptadas.some((update) => isCommercialLiveKey(update.key)) ||
+    acceptedFileIds.some((fileId) => {
+      const file = fileSnapshots.get(fileId);
+      return file?.area === "comercial" || file?.documentType === "ventas_cobranza";
+    });
+  const publicationProtected = Boolean(protectedUpdate || protectedFile);
+  const eventArea = publicationProtected && !requiresFinanceAccessForArea(requestedEventArea)
+    ? hasCommercialContent ? "comercial" : "finanzas"
+    : requestedEventArea;
+  const updatePayloadJson = JSON.stringify(aceptadas.map((update) => ({
     ...update,
     expectedRevision: pointSnapshots.get(update.key)?.revision ?? null,
   })));
-  const filePayloadJson = JSON.stringify(linkedFileIds.map((fileId) => {
+  const filePayloadJson = JSON.stringify(acceptedFileIds.map((fileId) => {
     const file = fileSnapshots.get(fileId);
     return {
       id: fileId,
@@ -443,7 +816,6 @@ export async function publishLiveDataUpdates(input: {
   }));
   assertBoundedAtomicJson("La publicación", updatePayloadJson);
   assertBoundedAtomicJson("El conjunto de archivos", filePayloadJson);
-  const updatedAt = new Date().toISOString();
   const financialValidationJson = input.financialValidation ? JSON.stringify(input.financialValidation) : "";
   const monetaryAuditJson = input.monetaryAudit ? JSON.stringify(input.monetaryAudit) : "";
   const sourceAuthorityJson = input.sourceAuthority ? JSON.stringify(input.sourceAuthority) : "";
@@ -456,15 +828,21 @@ export async function publishLiveDataUpdates(input: {
   ] as const) {
     if (payload) assertBoundedAtomicJson(label, payload);
   }
+  const baseMessage = String(
+    input.message ?? `${aceptadas.length} datos actualizados en el Centro de Control.`,
+  );
+  const eventMessage = (rechazadas.length
+    ? `${baseMessage} ${rechazadas.length} clave(s) rechazada(s): ${rechazadas.map((r) => r.clave).join(", ")}.`
+    : baseMessage).slice(0, 500);
   const [createdEvent] = await db
     .insert(liveDataEvents)
     .values({
-      sourceFileId: String(input.sourceFileId ?? input.normalized[0].sourceFileId).slice(0, 80),
-      sourceName: String(input.sourceName ?? input.normalized[0].sourceName).slice(0, 255),
+      sourceFileId: String(input.sourceFileId ?? aceptadas[0].sourceFileId).slice(0, 80),
+      sourceName: String(input.sourceName ?? aceptadas[0].sourceName).slice(0, 255),
       area: eventArea,
-      cutoff: String(input.cutoff ?? input.normalized[0].cutoff).slice(0, 40),
-      changeCount: input.normalized.length,
-      message: String(input.message ?? `${input.normalized.length} datos actualizados en el Centro de Control.`).slice(0, 500),
+      cutoff: String(input.cutoff ?? aceptadas[0].cutoff).slice(0, 40),
+      changeCount: aceptadas.length,
+      message: eventMessage,
       financialValidationJson,
       monetaryAuditJson,
       sourceAuthorityJson,
@@ -595,7 +973,7 @@ export async function publishLiveDataUpdates(input: {
          AND file.publication_revision IS files.expectedRevision
          AND file.updated_at = files.expectedUpdatedAt`,
       filePayloadJson,
-      `${input.normalized.length} datos normalizados y publicados en la revisión ${event.id}.`,
+      `${aceptadas.length} datos normalizados y publicados en la revisión ${event.id}.`,
       input.actor.email,
       input.actor.displayName,
       updatedAt,
@@ -627,16 +1005,60 @@ export async function publishLiveDataUpdates(input: {
        )
        SELECT json_extract(item.value, '$.id'), 'datos_publicados', ?, ?, ?, ?
        FROM json_each(?) AS item`,
-      `${input.normalized.length} datos publicados en la revisión ${event.id}; las pantallas han quedado sincronizadas.`,
+      `${aceptadas.length} datos publicados en la revisión ${event.id}; las pantallas han quedado sincronizadas.`,
       input.actor.email,
       input.actor.displayName,
       updatedAt,
       filePayloadJson,
     ));
+    let extraStatements = 0;
+    if (rechazadas.length && acceptedFileIds.length && input.diagnosticoDescartadas !== false) {
+      extraStatements += 1;
+      atomicStatements.push(statement(
+        database,
+        `INSERT INTO file_activity (
+           file_id, event_type, message, actor_email, actor_name, created_at
+         )
+         SELECT json_extract(item.value, '$.id'), 'datos_descartados', ?, ?, ?, ?
+         FROM json_each(?) AS item`,
+        mensajeDatosDescartados(rechazadas),
+        input.actor.email,
+        input.actor.displayName,
+        updatedAt,
+        filePayloadJson,
+      ));
+    }
     if (input.reviewClosure) {
       const closure = input.reviewClosure;
-      const publishedProposalKeys = closure.publishedKeys ?? input.normalized.map((update) => update.key);
+      const acceptedKeys = new Set(aceptadas.map((update) => update.key));
+      const publishedProposalKeys = (closure.publishedKeys ?? input.normalized.map((update) => update.key))
+        .filter((key) => acceptedKeys.has(key));
       const publishedProposalKeysJson = JSON.stringify(publishedProposalKeys);
+      const closureNote = (rechazadas.length
+        ? `${closure.note} Rechazadas con diagnóstico: ${resumenRechazadas(rechazadas)}`
+        : closure.note).slice(0, 1000);
+      if (rechazadas.length) {
+        extraStatements += 1;
+        atomicStatements.push(statement(
+          database,
+          `UPDATE document_data_proposals AS propuesta
+           SET notes = notas.nota, updated_at = ?
+           FROM (
+             SELECT json_extract(item.value, '$.clave') AS clave,
+                    json_extract(item.value, '$.nota') AS nota
+             FROM json_each(?) AS item
+           ) AS notas
+           WHERE propuesta.file_id = ? AND propuesta.generation = ?
+             AND propuesta.key = notas.clave AND propuesta.status = 'pendiente'`,
+          updatedAt,
+          JSON.stringify(rechazadas.map((rechazada) => ({
+            clave: rechazada.clave,
+            nota: rechazada.motivo.slice(0, 1000),
+          }))),
+          closure.fileId,
+          closure.proposalGeneration,
+        ));
+      }
       atomicStatements.push(statement(
         database,
         `UPDATE document_data_proposals
@@ -687,7 +1109,7 @@ export async function publishLiveDataUpdates(input: {
                claimed_at = '', lease_expires_at = ''
            WHERE id = ? AND file_id = ? AND action = ?`,
           closure.completedAction,
-          closure.note,
+          closureNote,
           closure.proposalCount,
           event.id,
           closure.reservationId,
@@ -715,7 +1137,7 @@ export async function publishLiveDataUpdates(input: {
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           closure.fileId,
           closure.completedAction,
-          closure.note,
+          closureNote,
           closure.proposalCount,
           event.id,
           closure.requestKey,
@@ -748,7 +1170,7 @@ export async function publishLiveDataUpdates(input: {
       "EXISTS (SELECT 1 FROM live_data_events WHERE id = ? AND status = 'published')",
       event.id,
     ));
-    if (atomicStatements.length !== expectedAtomicPublicationStatementCount(Boolean(input.reviewClosure))) {
+    if (atomicStatements.length !== expectedAtomicPublicationStatementCount(Boolean(input.reviewClosure), extraStatements)) {
       throw new Error("La publicación no coincide con el contrato transaccional esperado.");
     }
     if (atomicStatements.length > MAX_ATOMIC_PUBLICATION_STATEMENTS) {
@@ -784,16 +1206,21 @@ export async function publishLiveDataUpdates(input: {
 
   const verification = await verifyPublishedLiveData({
     eventId: event.id,
-    updates: input.normalized,
-    sourceFileIds: linkedFileIds,
-  }).catch((error): import("./post-publish-verification").PublicationVerification => ({
+    updates: aceptadas,
+    sourceFileIds: acceptedFileIds,
+  }).catch((error): PublicationVerification => ({
     status: "failed",
     revision: event.id,
-    checkedKeys: input.normalized.length,
+    checkedKeys: aceptadas.length,
     visibleKeys: 0,
     affectedViews: input.affectedViews ?? [],
     issues: [error instanceof Error ? error.message : "La comprobación posterior no pudo ejecutarse."],
     checkedAt: new Date().toISOString(),
   }));
-  return { ...event, verification };
+  return {
+    ...event,
+    verification,
+    publicadas: aceptadas.map((update) => update.key),
+    rechazadas,
+  };
 }

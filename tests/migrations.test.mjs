@@ -61,6 +61,8 @@ test("the exact journal migrates an empty database with ingestion and control-ro
     "superseded_at",
     "processing_receipt_json",
     "auto_publish",
+    "detected_profiles_json",
+    "cutoff_source",
   ]) {
     assert.ok(uploadedColumns.includes(column), `missing uploaded_files.${column}`);
   }
@@ -218,4 +220,39 @@ test("migration 0012 keeps the protected authoritative duplicate and its publish
     value_json: '{"total":2}',
   });
   database.close();
+});
+
+test("migración 0034: cutoff_source aditiva sobre expedientes existentes", async () => {
+  const database = new DatabaseSync(":memory:");
+  await migrate(database, "0031_cola_durable_outbox");
+  database.prepare(`
+    INSERT INTO uploaded_files (
+      id, original_name, safe_name, area, size_bytes, sha256, storage_key,
+      uploader_email, uploader_name, version, detected_period, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    "file-corte", "Informe.pdf", "informe.pdf", "obra", 100, "sha-corte",
+    "araya/obra/2026/10/informe.pdf", "obra@example.com", "Obra", 1,
+    "2026-10-31", "2026-11-01T10:00:00.000Z", "2026-11-01T10:00:00.000Z",
+  );
+  assert.ok(!tableColumns(database, "uploaded_files").includes("cutoff_source"));
+
+  applySql(database, await migrationSql("0034_corte_explicito"));
+
+  assert.ok(tableColumns(database, "uploaded_files").includes("cutoff_source"));
+  const [row] = database.prepare(
+    "SELECT detected_period, cutoff_source FROM uploaded_files WHERE id = 'file-corte'",
+  ).all();
+  // Aditiva y sin inventar procedencia: el expediente anterior conserva su
+  // corte y la procedencia queda vacía hasta que se reprocese.
+  assert.deepEqual({ ...row }, { detected_period: "2026-10-31", cutoff_source: "" });
+  database.close();
+
+  // El diario la registra tras la 0033 (0032 auto_publish y 0033 perfiles
+  // detectados llegaron antes en la integración de la Fase 3).
+  const state = await journal();
+  assert.equal(state.entries.at(-1).tag, "0034_corte_explicito");
+  assert.equal(state.entries.at(-2).tag, "0033_perfiles_detectados");
+  const schema = await readFile(new URL("db/schema.ts", root), "utf8");
+  assert.match(schema, /cutoffSource: text\("cutoff_source"\)/);
 });

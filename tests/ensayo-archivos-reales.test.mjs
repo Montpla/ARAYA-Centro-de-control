@@ -30,10 +30,10 @@ test("el ensayo detiene el despliegue si un archivo ya publicado dejaría de lee
   const fallo = ensayar([informe, roto]);
   assert.equal(fallo.codigo, 1, fallo.salida);
   assert.match(fallo.salida, /FALLO: el lector rechaza por autocomprobación un archivo que ya estaba publicado/);
-  // Un archivo que escribe fuera de su ficha: una cubicación con nombre de curva.
-  const fuera = ensayar([{ ...cubicacion, nombre: "Curva repogramada Araya.xlsx" }]);
-  assert.equal(fuera.codigo, 1, fuera.salida);
-  assert.match(fuera.salida, /clave\(s\) fuera de su ficha/);
+  // Fase 3: una cubicación con nombre de curva se ensaya con la ficha de
+  // su contenido, no la del nombre, y ya no detiene el despliegue.
+  const renombrada = ensayar([{ ...cubicacion, nombre: "Curva repogramada Araya.xlsx" }]);
+  assert.equal(renombrada.codigo, 0, renombrada.salida);
   // Con ENSAYO_SOLO_AVISA=1 informa pero no detiene.
   assert.equal(ensayar([roto], { ENSAYO_SOLO_AVISA: "1" }).codigo, 0);
 });

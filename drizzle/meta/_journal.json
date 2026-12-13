@@ -232,6 +232,20 @@
       "when": 1797188116103,
       "tag": "0032_auto_publish_expediente",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797187400255,
+      "tag": "0033_perfiles_detectados",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797187400256,
+      "tag": "0034_corte_explicito",
+      "breakpoints": true
     }
   ]
 }

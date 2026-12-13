@@ -1,4 +1,5 @@
 import * as ganttHtml from "../lib/gantt-html.ts";
+import * as documentFingerprint from "../lib/document-fingerprint.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -43,6 +44,7 @@ async function loadIngestion() {
     if (specifier === "./progress-model") return progressModel;
     if (specifier === "./urbanism-disciplines") return urbanismDisciplines;
     if (specifier === "./gantt-html") return ganttHtml;
+    if (specifier === "./document-fingerprint.ts") return documentFingerprint;
     throw new Error(`Import inesperado: ${specifier}`);
   };
   vm.runInNewContext(output, {
@@ -244,7 +246,9 @@ test("una cubicación sin periodo propio no toca la Curva S", async () => {
     "xlsx",
     {
       ...defaults,
-      cutoff: new Date().toISOString().slice(0, 10),
+      // Fase 3: sin periodo propio el corte provisional es "" (antes la ruta
+      // lo sustituía por el día de carga y el lector lo detectaba así).
+      cutoff: "",
       sourceName: "Cubicacion.xlsx",
       knownBuildingTokens: new Set(["76", "77"]),
     },
@@ -522,6 +526,9 @@ test("el desglose de costos por partida se agrupa por el capítulo contable (1/2
   assert.equal(porClave.get("costBreakdown.Construcción.cumulative").value, 1700);
   assert.equal(porClave.get("costBreakdown.Construcción.june").value, 200);
   assert.equal(porClave.get("costBreakdown.Construcción.cumulative").area, "finanzas");
+  // Fase 3: la columna «Corte Agosto 2026» fecha los datos (fin de mes), no
+  // el corte provisional del nombre ni el día de carga.
+  assert.equal(porClave.get("costBreakdown.Construcción.cumulative").cutoff, "2026-08-31");
   assert.equal(porClave.get("costBreakdown.Operación.cumulative").value, 350);
   assert.equal(porClave.get("costBreakdown.Operación.june").value, 50);
   assert.equal(porClave.get("costBreakdown.Otros.cumulative").value, 110);

@@ -61,6 +61,10 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
 - `lib/document-profiles.ts` — **ficha de cada tipo de archivo recurrente**: cómo se
   reconoce y qué datos puede escribir. Un archivo no publica nada fuera de su ficha.
   Al añadir un lector o un dato nuevo a un tipo con ficha, amplía la ficha y su prueba.
+- `lib/document-fingerprint.ts` — **huella de contenido** (Fase 3): qué tipos trae un
+  documento por sus anclas, no por su nombre. La señal fuerte decide ficha, prioridad
+  y lectores fijos; el nombre es el fallback. Dudas abiertas en
+  `docs/fase3-reglas-por-confirmar.md`.
 - `lib/fixed-office-readers.ts`, `lib/executive-report.ts` — **lector fijo del Informe
   Ejecutivo** (.pptx, sin IA, en la misma subida): bloques reconocidos por el título de la
   lámina y autocomprobación con las cifras que el informe repite. Mapa del documento en

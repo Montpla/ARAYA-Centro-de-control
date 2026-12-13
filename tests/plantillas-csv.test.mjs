@@ -1,4 +1,5 @@
 import * as ganttHtml from "../lib/gantt-html.ts";
+import * as documentFingerprint from "../lib/document-fingerprint.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -40,6 +41,7 @@ async function loadIngestion() {
     if (specifier === "./progress-model") return progressModel;
     if (specifier === "./urbanism-disciplines") return urbanismDisciplines;
     if (specifier === "./gantt-html") return ganttHtml;
+    if (specifier === "./document-fingerprint.ts") return documentFingerprint;
     throw new Error(`Import inesperado: ${specifier}`);
   };
   vm.runInNewContext(output, {
@@ -70,6 +72,7 @@ async function loadResolver() {
     if (specifier === "../app/demo-data") return demoData;
     if (specifier === "./urbanism-disciplines") return urbanismDisciplines;
     if (specifier === "./gantt-html") return ganttHtml;
+    if (specifier === "./document-fingerprint.ts") return documentFingerprint;
     throw new Error(`Import inesperado: ${specifier}`);
   };
   vm.runInNewContext(output, {

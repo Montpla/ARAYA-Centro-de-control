@@ -85,6 +85,12 @@ export async function POST(request: Request) {
       sourceName: "Seguimiento de hallazgos",
       message: `Seguimiento de hallazgos actualizado: ${cerrados} de ${tracking.length} cerrados.`,
     });
+    if (!event.publicadas.length) {
+      return Response.json({
+        error: event.rechazadas[0]?.motivo ?? "No se pudo guardar el seguimiento.",
+        rechazadas: event.rechazadas,
+      }, { status: 400 });
+    }
     const response = Response.json({ revision: event.id, tracking });
     response.headers.set("Cache-Control", "private, no-store");
     return response;

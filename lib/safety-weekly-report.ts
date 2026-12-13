@@ -228,6 +228,12 @@ const sumTo = (values: Array<number | null>, index: number) => {
   return Math.round(total * 100) / 100;
 };
 
+/** Ancla del tipo: el título que el propio reporte imprime en su cabecera. */
+export function hasWeeklySafetyReportTitle(pages: PdfTextItem[][]): boolean {
+  const whole = pages.map((page) => linesOf(page).map((line) => lineText(line.items)).join("\n")).join("\n");
+  return /reporte\s+semanal\s+de\s+indicadores/i.test(whole);
+}
+
 export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): WeeklySafetyParse {
   const texts = pages.map((page) => linesOf(page).map((line) => lineText(line.items)).join("\n"));
   const whole = texts.join("\n");
@@ -241,11 +247,15 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
   const startDate = isoDate(period[1], period[2], period[3]);
   const endDate = isoDate(period[4], period[5], period[6]);
   if (endDate < startDate) return { ok: false, reason: `el periodo termina (${endDate}) antes de empezar (${startDate})` };
+  // El periodo del nombre ya no rechaza el reporte (Fase 3): manda el
+  // documento y la diferencia queda como aviso visible. Un archivo
+  // renombrado o con la semana mal escrita en el nombre se lee igual.
+  const nameWarnings: string[] = [];
   const named = fileName.match(/(\d{1,2})-(\d{2})-(\d{4})\s+al\s+(\d{1,2})-(\d{2})-(\d{4})/);
   if (named) {
     const namedEnd = isoDate(named[4], named[5], named[6]);
     if (namedEnd !== endDate) {
-      return { ok: false, reason: `el nombre del archivo dice que la semana termina el ${namedEnd} y el documento, el ${endDate}` };
+      nameWarnings.push(`El nombre del archivo dice que la semana termina el ${namedEnd} y el documento, el ${endDate}; manda el documento.`);
     }
   }
   const weekMatch = whole.match(/\(\s*Semana\s+(\d)\s*\)/i) ?? fileName.match(/Semana\s+No\.?\s*(\d)/i);
@@ -267,7 +277,7 @@ export function parseWeeklySafetyReport(pages: PdfTextItem[][], fileName = ""): 
   if (missing.length) return { ok: false, reason: `no se encuentran las filas: ${missing.join(", ")}` };
 
   // Autocomprobación: el documento tiene que cuadrar consigo mismo.
-  const warnings: string[] = [];
+  const warnings: string[] = [...nameWarnings];
   const checks: Array<[string, RowValues]> = [
     ["horas trabajadas", hours!.values!],
     ["inspecciones", inspections!.values!],

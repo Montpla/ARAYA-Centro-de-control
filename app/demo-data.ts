@@ -303,9 +303,8 @@ export const monthlyPlan = planCurveMonths.map((month, indice) => ({
   actual: indice < planCurveActualsToDate.length ? planCurveActualsToDate[indice] : null,
   // Plan reprogramado (monthlyPlan.<n>.reprogrammed): campo opcional que sólo
   // traen los meses desde la reprogramación, publicado por el Informe
-  // Ejecutivo. No va en la línea base: un campo null en todas las filas
-  // haría que el contrato exigiera null para siempre (ver
-  // OPTIONAL_OBJECT_FIELDS en lib/live-data-contract.ts).
+  // Ejecutivo. Está declarado opcional y anulable en el registro
+  // (lib/live-data-schema.ts), así que no hace falta en la línea base.
 }) as { month: string; planned: number; actual: number | null; reprogrammed?: number | null;
   reprogrammedBuildingsProgress?: number; reprogrammedUrbanismProgress?: number; originalDocumentProgress?: number;
   // Total ponderado de la cubicación del mes y marca de ejecutado estimado

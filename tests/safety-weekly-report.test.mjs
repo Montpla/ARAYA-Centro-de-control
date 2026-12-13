@@ -100,10 +100,11 @@ test("si el documento no cuadra consigo mismo, no se publica nada", async () => 
   const resultado = parseWeeklySafetyReport(alteradas, NOMBRE_NOV);
   assert.equal(resultado.ok, false);
   assert.match(resultado.reason, /horas trabajadas.*suma 55200.*60000/);
-  // El nombre del archivo dice otra semana que el documento.
+  // El nombre dice otra semana que el documento: manda el documento y
+  // queda un aviso (Fase 3), no se rechaza el reporte.
   const otraSemana = parseWeeklySafetyReport(paginas, NOMBRE_NOV.replace("28-11-2026", "21-11-2026"));
-  assert.equal(otraSemana.ok, false);
-  assert.match(otraSemana.reason, /nombre del archivo/);
+  assert.equal(otraSemana.ok, true, otraSemana.reason);
+  assert.match(otraSemana.warnings.join(" "), /nombre del archivo dice que la semana termina el 2026-11-21.*manda el documento/);
   assert.equal(parseWeeklySafetyReport([[[10, 10, 50, 12, "Factura"]]], "x.pdf").ok, false);
 });
 
@@ -128,6 +129,33 @@ test("la carga usa el lector fijo: publica lo del reporte y no lo completa con I
   const fallida = readWithFixedPdfReader({ extension: "pdf", sourceName: NOMBRE_NOV, sourceCurrency: "DOP", pdfPages: alterada, reprocess: true });
   assert.equal(fallida.updates.length, 0);
   assert.match(fallida.summary, /^Autocomprobación fallida en el reporte semanal de Seguridad: /);
+});
+
+test("el lector fijo decide por contenido: renombrado se lee, no-reporte sigue el flujo", async () => {
+  const paginas = await leer("noviembre-s4");
+  // Renombrado a neutro: el título del documento manda.
+  const renombrado = readWithFixedPdfReader({ extension: "pdf", sourceName: "documento-noviembre.pdf", sourceCurrency: "DOP", pdfPages: paginas, reprocess: true });
+  assert.deepEqual(renombrado.updates.map((update) => update.key), ["safetyMetrics", "safetyWeeklySeries", "safetyFindings"]);
+  assert.deepEqual(renombrado.detectedProfiles.map((perfil) => [perfil.id, perfil.strength]), [["seguridad-semanal", "fuerte"]]);
+  // Un PDF que no es el reporte: null, sigue el flujo general/IA.
+  assert.equal(readWithFixedPdfReader({
+    extension: "pdf", sourceName: "acta.pdf", sourceCurrency: "DOP",
+    pdfPages: [[[10, 10, 50, 12, "Acta de comité"]]], reprocess: true,
+  }), null);
+  // Es el reporte pero no cuadra: fallo aunque el nombre sea neutro.
+  const alterada = paginas.map((pagina) => pagina.map((item) => item[4] === "55,200" ? [...item.slice(0, 4), "60,000"] : item));
+  const descuadrado = readWithFixedPdfReader({ extension: "pdf", sourceName: "documento.pdf", sourceCurrency: "DOP", pdfPages: alterada, reprocess: true });
+  assert.equal(descuadrado.updates.length, 0);
+  assert.match(descuadrado.summary, /^Autocomprobación fallida en el reporte semanal de Seguridad: /);
+  assert.equal(descuadrado.detectedProfiles[0].id, "seguridad-semanal");
+  // Sin posiciones, la huella guardada también pide la relectura fija.
+  const espera = readWithFixedPdfReader({
+    extension: "pdf", sourceName: "documento.pdf", sourceCurrency: "DOP",
+    reprocess: true, knownProfileIds: ["seguridad-semanal"],
+  });
+  assert.match(espera.summary, /lector fijo de Seguridad/);
+  assert.equal(hasFixedPdfReader("documento.pdf", "pdf", ["seguridad-semanal"]), true);
+  assert.equal(hasFixedPdfReader("documento.pdf", "pdf"), false);
 });
 
 test("la ruta y el circuito de GitHub están conectados al lector fijo", async () => {
