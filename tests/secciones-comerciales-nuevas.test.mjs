@@ -98,25 +98,26 @@ test("el primer bloque descubierto se acepta sobre la lista vacía", async () =>
   // lista ("discoveredSections") y no la del elemento, así que escribirla como
   // "discoveredSections.*" hacía que el primer bloque se rechazara por "la ruta
   // no existe en el modelo autorizado" — y sólo se veía al publicar de verdad.
-  const contrato = await readFile("lib/live-data-contract.ts", "utf8");
-  assert.match(contrato, /if \(path === "discoveredSections"\) \{/);
-  assert.doesNotMatch(contrato, /path === "discoveredSections\.\*"/);
+  const registro = await readFile("lib/live-data-schema.ts", "utf8");
+  assert.match(registro, /discoveredSections: \{[\s\S]*?crece: true/);
+  assert.match(registro, /camposLibres: true/);
 });
 
 test("un bloque descubierto legacy no falla el contrato por un campo opcional que sólo tienen otros elementos", async () => {
   // Fallo real detectado por la auditoría nocturna (incidencia abierta desde
-  // el 24 de agosto, "Dato vivo incompatible · discoveredSections"): al
-  // validar el array completo, mergedArrayTemplate fusiona las claves de
-  // TODOS sus elementos, así que un campo opcional como "visualization"
-  // -- que los bloques legacy nunca llevaron (ver OPTIONAL_OBJECT_FIELDS
-  // más arriba) -- acababa exigido en todos los elementos solo porque otro
-  // elemento del mismo array sí lo tenía. La comprobación de claves que le
-  // faltan a un elemento debe eximir las declaradas opcionales para su ruta.
-  const contrato = await readFile("lib/live-data-contract.ts", "utf8");
+  // el 24 de agosto, "Dato vivo incompatible · discoveredSections"): un campo
+  // opcional como "visualization" -- que los bloques legacy nunca llevaron --
+  // acababa exigido en todos los elementos solo porque otro elemento del
+  // mismo array sí lo tenía. En el registro declarado es opcional y el
+  // validador sólo exige los campos requeridos.
+  const registro = await readFile("lib/live-data-schema.ts", "utf8");
   assert.match(
-    contrato,
-    /expectedKeys\.every\(\(key\) => Object\.hasOwn\(actual, key\) \|\| Object\.hasOwn\(optionalFields, key\)\)/,
+    registro,
+    /visualization: \{[\s\S]*?opcional: true/,
   );
+  const contrato = await readFile("lib/live-data-contract.ts", "utf8");
+  assert.match(contrato, /campo_requerido_ausente/);
+  assert.match(contrato, /esOpcional\(esquemaCampo\)/);
 });
 
 // Certificaciones del proyecto y carátula de cubicación: las propuestas que se

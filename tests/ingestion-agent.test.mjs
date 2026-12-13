@@ -124,7 +124,7 @@ test("new document concepts render through the schema-driven visual component", 
   const [dashboard, css, contract] = await Promise.all([
     readFile("app/dashboard-client.tsx", "utf8"),
     readFile("app/globals.css", "utf8"),
-    readFile("lib/live-data-contract.ts", "utf8"),
+    readFile("lib/live-data-schema.ts", "utf8"),
   ]);
   assert.match(dashboard, /function DynamicDiscoveredSection/);
   assert.match(dashboard, /function DynamicAreaSections/);
@@ -134,6 +134,6 @@ test("new document concepts render through the schema-driven visual component", 
   assert.match(dashboard, /visualization === "line"/);
   assert.match(dashboard, /visualization === "table"/);
   assert.match(css, /\.dynamic-section-line polyline/);
-  assert.match(contract, /visualization: "list"/);
-  assert.match(contract, /series: \[\{ label: "", value: 0 \}\]/);
+  assert.match(contract, /visualization: \{[\s\S]*?enum: \{ politica: "cerrado", valores: \["list", "kpi", "bars", "line", "table"\] \}/);
+  assert.match(contract, /series: \{[\s\S]*?elemento: \{ tipo: "objeto", campos: \{ label: "texto", value: "numero" \} \}/);
 });

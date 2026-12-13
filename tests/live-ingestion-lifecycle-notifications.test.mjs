@@ -105,7 +105,7 @@ function expectPatterns(source, patterns, label) {
 
 test("multiformat ingestion publishes valid facts and closes isolated diagnostics", () => {
   expectPatterns(filesRoute, [
-    /import \{[\s\S]*?canAutomaticallyPublishExtraction,[\s\S]*?extractDocumentWithAI,[\s\S]*?\} from ["']\.\.\/\.\.\/\.\.\/lib\/ai-document-extraction["'];/,
+    /import \{[\s\S]*?extractDocumentWithAI,[\s\S]*?\} from ["']\.\.\/\.\.\/\.\.\/lib\/ai-document-extraction["'];/,
     /const allowedExtensions = new Set\(\[[\s\S]*?["']pdf["'][\s\S]*?["']pptx["'][\s\S]*?["']xlsx["'][\s\S]*?["']png["'][\s\S]*?\]\);/,
     /extractStructuredUpdates\(bytes, extension,/,
     // El lector determinista manda; la IA se ejecuta también cuando la lectura
@@ -118,12 +118,11 @@ test("multiformat ingestion publishes valid facts and closes isolated diagnostic
     // publicación, así que se descarta por antepasada/descendiente, no sólo por
     // clave idéntica.
     /clave\.startsWith\(`\$\{aiKey\}\.`\) \|\|\s*aiKey\.startsWith\(`\$\{clave\}\.`\)/,
-    /\.filter\(\(\{ update, confianza \}\) =>\s*!complementoChocaConLector\(update\.key\) && Number\.isFinite\(confianza\) && confianza > 0 &&\s*complementaryNarrativeUpdateAllowed\(update\.key, candidate\.name, clavesDeterministas\)\)/,
+    /\.filter\(\(\{ update, confianza \}\) =>\s*!complementoChocaConLector\(update\.key\) && Number\.isFinite\(confianza\) && confianza > 0 &&\s*complementaryNarrativeUpdateAllowed\(update\.key, candidate\.name, clavesDeterministas, strongIds\.length \? strongIds : undefined\)\)/,
     /apiKey: process\.env\.OPENAI_API_KEY \?\? ["']["']/,
     /extractionMode: extraction\.model === ["']deterministic["'][\s\S]*?["']openai_responses["']/,
     /automaticPublicationRequested &&/,
-    /canAutomaticallyPublishExtraction\(/,
-    /updateConfidences: normalizedUpdateConfidences/,
+    /confidenceByKey\.get\(update\.key\)/,
     /normalizedUpdates\.length > 0/,
     /resolvedArea === ["']sin_clasificar["']/,
     /publicationActor\.financeAccess \|\| !isFinancialLiveKey\(update\.key\)/,
@@ -131,11 +130,15 @@ test("multiformat ingestion publishes valid facts and closes isolated diagnostic
     // La confianza se vuelve a enlazar por clave+valor después de normalizar;
     // un dato descartado o reordenado no desplaza la confianza de los demás.
     /resolveNormalizedUpdateConfidences\(/,
-    /updateCount: normalizedUpdateConfidences\.length/,
+    /normalizedUpdateConfidences\[index\] \?\? 0/,
     /partitionChangedLiveUpdates\(/,
     /const batchPreconditions =/,
     /const updateIsAutoPublishable = /,
-    /selectContractSafeUpdates\(normalizedUpdates, liveValues, updateIsAutoPublishable\)/,
+    // Contrato y corte los decide la publicación por grupos; la ruta fusiona
+    // las rechazadas en un diagnóstico con su motivo real.
+    /normalizedUpdates\.filter\(\(update\) => updateIsAutoPublishable\(update\)\)/,
+    /diagnosticoDescartadas\.push\(\.\.\.publication\.rechazadas\)/,
+    /diagnosticoDescartadas: false,/,
     /status: ["']descartado_automatico["']/,
     /publishLiveDataUpdates\(/,
     /reviewClosure: \{[\s\S]*?mode: ["']insert["'][\s\S]*?completedAction: ["']aprobado_automatico["']/,
@@ -178,9 +181,8 @@ test("upload quarantine, idempotent resume and automatic runtime contracts fail 
     // espaciales: las económicas no tienen id y sólo se distinguen por nombre.
     /let identityResolvedUpdates = extraction\.updates\.map\(prepareNarrativeUpdate\);/,
     /resolveSpatialIdentityUpdates\(\s*identityResolvedUpdates,\s*currentLiveData\.values,\s*getContractRootsSnapshot\(\),?\s*\)/,
-    /const liveValues = currentLiveData\?\.values \?\? \{\}/,
-    /automaticContractIsSafe\(normalizedUpdates, liveValues\)/,
-    /individualUpdateContractIsSafe\(update, liveValues\)/,
+    /const diagnosticoDescartadas/,
+    /await registrarDiagnosticoDescartadas\(\);/,
     /!\[["']__proto__["'], ["']constructor["'], ["']prototype["']\]\.includes\(key\)/,
     // Reproceso pedido a propósito: un expediente ya publicado vuelve a pasar
     // por la ingesta actual (misma fila, revisión nueva) con una clave
@@ -209,16 +211,18 @@ test("upload quarantine, idempotent resume and automatic runtime contracts fail 
     /CREATE TRIGGER `notify_uploaded_file_classified`/,
   ], "trigger-owned upload notifications");
 
+  // El contrato valida contra el registro declarado y versionado, con
+  // motivos acumulados por clave; la semilla sólo es ejemplo y línea base
+  // de posiciones.
   expectPatterns(liveDataContract, [
     /buildDashboardBootstrap\(true\)/,
-    /Object\.hasOwn\(current, segment\)/,
-    /index > currentArray\.length/,
-    /const earlierGap = [\s\S]*?\.some\(\(item\) => item == null\)/,
-    /typeof expected === ["']number["'][\s\S]*?typeof actual === ["']number["']/,
-    /const optionalFields = OPTIONAL_OBJECT_FIELDS\[path\.join\(["']\.\s*["']\)\] \?\? \{\}/,
-    /!expectedKeys\.every\(\(key\) => Object\.hasOwn\(actual, key\) \|\| Object\.hasOwn\(optionalFields, key\)\)/,
-    /PERCENT_FIELD[\s\S]*?actual < 0 \|\| actual > 100/,
-    /DATE_FIELD[\s\S]*?validIsoDate/,
+    /LIVE_DATA_SCHEMA\[raiz\]/,
+    /posicion > existentes\.length/,
+    /const huecoAnterior = [\s\S]*?\.some\(\(item\) => item == null\)/,
+    /campo_desconocido/,
+    /campo_requerido_ausente/,
+    /porcentaje_fuera_de_rango/,
+    /fecha_no_iso/,
     /export function assertLiveDataContract/,
     /FORBIDDEN_SEGMENTS/,
     /export function matchesAutomaticLiveDataContract/,
@@ -298,10 +302,10 @@ test("a 250-value publication stays inside the bounded D1 transaction contract",
   expectPatterns(publishLiveData, [
     /const MAX_UPDATES = 250/,
     /const MAX_ATOMIC_PUBLICATION_STATEMENTS = 20/,
-    /return hasReviewClosure \? 14 : 9/,
+    /return \(hasReviewClosure \? 14 : 9\) \+ extraStatements/,
     /INSERT INTO live_data_history[\s\S]*?FROM json_each\(\?\) AS item/,
     /WITH updates AS \([\s\S]*?FROM json_each\(\?\) AS item[\s\S]*?UPDATE live_data_points AS point/,
-    /atomicStatements\.length !== expectedAtomicPublicationStatementCount\(Boolean\(input\.reviewClosure\)\)/,
+    /atomicStatements\.length !== expectedAtomicPublicationStatementCount\(Boolean\(input\.reviewClosure\), extraStatements\)/,
   ], "bounded publication");
   assert.doesNotMatch(
     publishLiveData,
@@ -581,8 +585,9 @@ test("Ventas y cobranza shares the fail-closed finance permission on every serve
   ], "review notification privacy");
 
   expectPatterns(publishLiveData, [
-    /const protectedUpdate = input\.normalized\.find/,
+    /const protectedUpdate = aceptadas\.find/,
     /input\.actor\.financeAccess !== true/,
+    /sin_permiso_financiero/,
   ], "publication privacy");
 
   expectPatterns(controlRoomRoute, [
@@ -770,11 +775,11 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
   const start = filesRoute.indexOf("const updateIsAutoPublishable = (update");
   assert.ok(start >= 0, "no se encontró updateIsAutoPublishable en la ruta");
   const markerEnd = filesRoute.indexOf(
-    "individualUpdateContractIsSafe(update, contractValues);",
+    "isSafeAutomaticStructuredUpdate(update);",
     start,
   );
   assert.ok(markerEnd >= 0, "no se encontró el final de updateIsAutoPublishable");
-  const rawSnippet = filesRoute.slice(start, markerEnd + "individualUpdateContractIsSafe(update, contractValues);".length);
+  const rawSnippet = filesRoute.slice(start, markerEnd + "isSafeAutomaticStructuredUpdate(update);".length);
   // El snippet trae anotaciones de tipo (el parámetro de la arrow function);
   // new Function sólo entiende JS, así que se transpila igual que el resto
   // de los módulos que esta suite evalúa directamente.
@@ -791,9 +796,6 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
     "unsafeAgentKeys",
     "confidenceByKey",
     "isSafeAutomaticStructuredUpdate",
-    "individualUpdateContractIsSafe",
-    "liveValues",
-    "staleCutoffKeySet",
     "lowerPriorityKeySet",
     `${snippet}\nreturn updateIsAutoPublishable;`,
   );
@@ -806,27 +808,25 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
     overrides.unsafeAgentKeys ?? new Set(),
     overrides.confidenceByKey ?? new Map([["cubicacionCaratula", 1], ["buildings.TH-9.progress", 1]]),
     overrides.isSafeAutomaticStructuredUpdate ?? (() => true),
-    overrides.individualUpdateContractIsSafe ?? (() => true),
-    overrides.liveValues ?? {},
-    overrides.staleCutoffKeySet ?? new Set(),
     overrides.lowerPriorityKeySet ?? new Set(),
   );
 
   // El dato financiero, con un área distinta a la del archivo, se publica:
   // el permiso financiero ya lo protege.
   const financiero = build();
-  assert.equal(financiero({ key: "cubicacionCaratula", area: "finanzas" }), true);
+  assert.equal(financiero({ key: "cubicacionCaratula", area: "finanzas", cutoff: "2026-10-31" }), true);
 
-  // Un dato de corte anterior al ya publicado se aparta él solo; el resto del
-  // lote sigue publicándose (antes la guarda de publicación tumbaba todo).
-  const conCorteAntiguo = build({ staleCutoffKeySet: new Set(["cubicacionCaratula"]) });
-  assert.equal(conCorteAntiguo({ key: "cubicacionCaratula", area: "finanzas" }), false);
-  assert.equal(conCorteAntiguo({ key: "buildings.TH-9.progress", area: "obra" }), true);
+  // El corte anterior ya no se aparta en la ruta: lo decide la publicación
+  // por grupos, que aparta sólo esa clave con su motivo (ver
+  // tests/publish-live-data-partial.test.mjs). Aquí sigue siendo candidato.
+  const candidato = build();
+  assert.equal(candidato({ key: "cubicacionCaratula", area: "finanzas", cutoff: "2026-10-31" }), true);
+  assert.equal(candidato({ key: "buildings.TH-9.progress", area: "obra", cutoff: "2026-10-31" }), true);
 
   // Sin permiso financiero, sigue sin publicarse: el área no sustituye al
   // permiso, sólo deja de exigir que además coincidan.
   assert.equal(
-    build({ publicationActor: { financeAccess: false } })({ key: "cubicacionCaratula", area: "finanzas" }),
+    build({ publicationActor: { financeAccess: false } })({ key: "cubicacionCaratula", area: "finanzas", cutoff: "2026-10-31" }),
     false,
   );
 
@@ -839,20 +839,26 @@ test("un dato financiero se publica aunque el área del archivo sea otra", () =>
   );
 
   // El dato obra de siempre, con su área, sigue publicándose igual.
-  assert.equal(build()({ key: "buildings.TH-9.progress", area: "obra" }), true);
+  assert.equal(build()({ key: "buildings.TH-9.progress", area: "obra", cutoff: "2026-10-31" }), true);
   const informe=build({resolvedArea:"planificacion",confidenceByKey:new Map([["safetyMetrics",1]])});
-  assert.equal(informe({key:"safetyMetrics",area:"seguridad"}),true);
+  assert.equal(informe({key:"safetyMetrics",area:"seguridad",cutoff:"2026-10-31"}),true);
   assert.equal(informe({key:"safetyMetrics",area:"finanzas"}),false);
   assert.equal(build({resolvedArea:"planificacion"})({key:"buildings.TH-9.progress",area:"seguridad"}),false);
   const resumen=build({resolvedArea:"planificacion",confidenceByKey:new Map([["discoveredSections.3",1]])});
-  assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"seguridad"}'}),true);
+  assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",cutoff:"2026-10-31",valueJson:'{"area":"seguridad"}'}),true);
   assert.equal(resumen({key:"discoveredSections.3",area:"seguridad",valueJson:'{"area":"finanzas"}'}),false);
 });
 
 test("la serie semanal de Seguridad admite semanas anteriores al corte vigente", async () => {
   const { readFile } = await import("node:fs/promises");
-  const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
-  assert.match(route, /if \(\(ACCUMULATING_SERIES_KEYS as readonly string\[\]\)\.includes\(update\.key\)\) return false;/);
+  const [route, publish] = await Promise.all([
+    readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../lib/publish-live-data.ts", import.meta.url), "utf8"),
+  ]);
+  // La exención la aplica la publicación por grupos; la ruta ya no
+  // pre-particiona por corte.
+  assert.match(publish, /if \(\(ACCUMULATING_SERIES_KEYS as readonly string\[\]\)\.includes\(update\.key\)\) return false;/);
+  assert.doesNotMatch(route, /staleCutoffKeySet/);
 });
 
 test("la publicación no bloquea una semana anterior de la serie semanal", async () => {
@@ -866,7 +872,7 @@ test("la publicación no bloquea una semana anterior de la serie semanal", async
 test("una sección del mismo nombre de una semana anterior también se publica (se acumula)", async () => {
   const { readFile } = await import("node:fs/promises");
   const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
-  assert.match(route, /if \(\/\^discoveredSections\\\.\\d\+\$\/\.test\(update\.key\)\) return false;/);
+  assert.doesNotMatch(route, /staleCutoffKeySet/);
   const publish = await readFile(new URL("../lib/publish-live-data.ts", import.meta.url), "utf8");
   assert.match(publish, /if \(\/\^discoveredSections\\\.\\d\+\$\/\.test\(update\.key\)\) return false;/);
   const verification = await readFile(new URL("../lib/post-publish-verification.ts", import.meta.url), "utf8");

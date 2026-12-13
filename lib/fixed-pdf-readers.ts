@@ -1,6 +1,7 @@
 import type { LiveDataUpdate, LiveDataValue } from "./live-data";
 import { documentProfileFor } from "./document-profiles.ts";
-import { parseWeeklySafetyReport, type PdfTextItem } from "./safety-weekly-report.ts";
+import { hasWeeklySafetyReportTitle, parseWeeklySafetyReport, type PdfTextItem } from "./safety-weekly-report.ts";
+import type { DetectedProfile } from "./document-fingerprint.ts";
 
 // Lectores fijos de PDF: tipos de archivo recurrentes que se leen sin IA a
 // partir de las posiciones del texto (las saca pdf.js en GitHub Actions,
@@ -24,15 +25,36 @@ export type FixedReaderExtraction = {
   complete: true;
   // Bloques que se publican como sección trazable, no como campo.
   sections: FixedReaderSection[];
+  // Huella de contenido (Fase 3): el tipo se reconoció por el documento,
+  // no por el nombre.
+  detectedProfiles?: DetectedProfile[];
+};
+
+const PERFIL_SEGURIDAD: DetectedProfile = {
+  id: "seguridad-semanal",
+  strength: "fuerte",
+  evidence: "título «Reporte semanal de indicadores» y periodo del propio documento",
 };
 
 /** Tipos de archivo (id de ficha) con lector fijo de PDF. */
 export const FIXED_PDF_READER_PROFILES = ["seguridad-semanal"] as const;
 
-export function hasFixedPdfReader(fileName: string, extension: string) {
+/**
+ * ¿Se espera lector fijo para este archivo antes de abrirlo? Por el nombre
+ * o por la huella fuerte ya guardada de una lectura anterior. Con el
+ * contenido delante (posiciones de texto) decide readWithFixedPdfReader.
+ */
+export function hasFixedPdfReader(
+  fileName: string,
+  extension: string,
+  knownProfileIds?: readonly string[],
+) {
+  if (extension.toLowerCase() !== "pdf") return false;
   const profile = documentProfileFor(fileName);
-  return extension.toLowerCase() === "pdf" && profile !== null &&
-    (FIXED_PDF_READER_PROFILES as readonly string[]).includes(profile.id);
+  return (profile !== null &&
+    (FIXED_PDF_READER_PROFILES as readonly string[]).includes(profile.id)) ||
+    (knownProfileIds ?? []).some((id) =>
+      (FIXED_PDF_READER_PROFILES as readonly string[]).includes(id));
 }
 
 /**
@@ -94,6 +116,14 @@ function weeklySafetyReport(
  * Lectura de un PDF con su lector fijo, o null si el archivo no es de un tipo
  * que lo tenga (o es su primera subida sin posiciones de texto, que sigue el
  * camino general hasta que el lector fijo lo relea).
+ *
+ * Fase 3: con posiciones de texto la decisión es por CONTENIDO, no por el
+ * nombre. Un reporte renombrado a neutro se lee con su lector fijo; un PDF
+ * que no es el reporte devuelve null y sigue el flujo general/IA; un
+ * reporte que no cuadra consigo mismo devuelve el fallo (no se publica
+ * nada), se llame como se llame. Sin posiciones, el nombre (o la huella ya
+ * guardada del expediente) sigue siendo la única pista para pedir la
+ * relectura al circuito de GitHub.
  */
 export function readWithFixedPdfReader(input: {
   extension: string;
@@ -104,15 +134,25 @@ export function readWithFixedPdfReader(input: {
   // Relectura de un archivo ya subido: no se vuelve a leer con IA (pisaría lo
   // que publicó el lector fijo); se espera a que el lector fijo lo relea.
   reprocess: boolean;
+  // Tipos fuertes ya detectados en una lectura anterior del expediente.
+  knownProfileIds?: readonly string[];
 }): FixedReaderExtraction | null {
-  if (!hasFixedPdfReader(input.sourceName, input.extension)) return null;
-  if (input.pdfPages?.length) return weeklySafetyReport(input.pdfPages, input);
-  if (!input.reprocess) return null;
+  if (input.extension.toLowerCase() !== "pdf") return null;
+  if (input.pdfPages?.length) {
+    const esReporte = hasWeeklySafetyReportTitle(input.pdfPages);
+    if (!esReporte && !hasFixedPdfReader(input.sourceName, input.extension)) return null;
+    const lectura = weeklySafetyReport(input.pdfPages, input);
+    return esReporte ? { ...lectura, detectedProfiles: [PERFIL_SEGURIDAD] } : lectura;
+  }
+  const conocido = hasFixedPdfReader(input.sourceName, input.extension) ||
+    (input.knownProfileIds ?? []).includes("seguridad-semanal");
+  if (!conocido || !input.reprocess) return null;
   return {
     updates: [],
     summary: "Este reporte se lee con el lector fijo de Seguridad; se ha solicitado su lectura y llegará en unos minutos.",
     warnings: [],
     complete: true,
     sections: [],
+    detectedProfiles: [PERFIL_SEGURIDAD],
   };
 }

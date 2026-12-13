@@ -2,6 +2,12 @@
 // cómo se reconoce y QUÉ DATOS PUEDE ESCRIBIR. Un archivo no publica nada
 // fuera de su ficha, lo lea un lector fijo o la lectura asistida.
 //
+// Fase 3: el reconocimiento manda por CONTENIDO (huella de
+// lib/document-fingerprint.ts, con las anclas de cada lector); el `match`
+// por nombre de cada ficha es el fallback cuando no hay señal fuerte y
+// para el histórico ya publicado sin huella guardada. Un archivo
+// multipropósito lleva la unión de las fichas detectadas.
+//
 // Existe porque los fallos de carga se repetían con formas distintas: un
 // reporte de Seguridad cambió el corte de toda la obra (04/12/2026), un
 // informe colocó cifras en la fila de otro oficio, la cubicación fijaba la
@@ -132,13 +138,17 @@ export const DOCUMENT_PROFILES: DocumentProfile[] = [
   },
 ];
 
-/** Ficha del archivo por su nombre, o null si su tipo aún no tiene ficha. */
+/** Ficha del archivo por su nombre (fallback), o null si no tiene ficha. */
 export function documentProfileFor(fileName: string | null | undefined): DocumentProfile | null {
   const name = String(fileName ?? "");
   return DOCUMENT_PROFILES.find((profile) => profile.match.test(name)) ?? null;
 }
 
-/** ¿Puede este archivo publicar esta clave? Sin ficha, sí. */
+/**
+ * ¿Puede este archivo publicar esta clave según su nombre? Sin ficha, sí.
+ * La carga usa la huella de contenido (documentProfilesAllowKey); esto
+ * queda para scripts y diagnósticos que sólo tienen el nombre.
+ */
 export function documentProfileAllowsKey(fileName: string | null | undefined, key: string): boolean {
   const profile = documentProfileFor(fileName);
   return !profile || profile.allowed.some((pattern) => pattern.test(key));

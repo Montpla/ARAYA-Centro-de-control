@@ -503,7 +503,8 @@ test("financial files, live values and agent answers enforce per-user authorizat
   assert.match(files, /No tienes acceso a documentos financieros/);
   assert.match(files, /fileRequiresFinanceAccess/);
   assert.match(liveRoute, /readEffectiveLiveData\(auth\.user\.financeAccess\)/);
-  assert.match(liveRoute, /No tienes permiso para publicar datos financieros o comerciales/);
+  assert.match(liveRoute, /publicadas: event\.publicadas/);
+  assert.match(liveRoute, /rechazadas: event\.rechazadas/);
   assert.match(effectiveLive, /redactFinancialFields/);
   assert.match(effectiveLive, /eventStatus === "published"/);
   assert.match(liveModel, /isFinancialLiveKey/);

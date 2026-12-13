@@ -23,7 +23,8 @@
 
 import { appendFile, readFile } from "node:fs/promises";
 
-import { DOCUMENT_PROFILES, documentProfileAllowsKey, documentProfileFor } from "../lib/document-profiles";
+import { DOCUMENT_PROFILES, documentProfileFor } from "../lib/document-profiles";
+import { documentProfilesAllowKey, resolveDocumentProfiles } from "../lib/document-fingerprint";
 import { mergeExecutiveReport, readExecutiveReportFixed } from "../lib/fixed-office-readers";
 import { hasFixedPdfReader, readWithFixedPdfReader } from "../lib/fixed-pdf-readers";
 import { extractStructuredUpdates } from "../lib/ingestion";
@@ -132,7 +133,9 @@ async function ensayar(archivo, bytes, valores, procedencia) {
   const secciones = lectura?.sections ?? [];
   if (/^Autocomprobación fallida/.test(lectura?.summary ?? "")) fallos.push("el lector rechaza por autocomprobación un archivo que ya estaba publicado");
   else if (!updates.length && !secciones.length) fallos.push("el lector no saca ningún dato de un archivo que ya estaba publicado");
-  const fuera = updates.filter((update) => !documentProfileAllowsKey(archivo.originalName, update.key)).map((update) => update.key);
+  // La ficha sale del contenido, como en la carga (Fase 3).
+  const resueltos = resolveDocumentProfiles(archivo.originalName, lectura?.detectedProfiles);
+  const fuera = updates.filter((update) => !documentProfilesAllowKey(resueltos.profiles, update.key)).map((update) => update.key);
   if (fuera.length) fallos.push(`emite ${fuera.length} clave(s) fuera de su ficha: ${resumirGrupos(fuera)}`);
   // Valores que hoy fija este mismo archivo en el panel: deben leerse igual.
   const distintas = [];

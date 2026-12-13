@@ -137,7 +137,9 @@ for (const f of objetivo) {
 
   // Un archivo con lector fijo de PDF (reporte semanal de Seguridad) no se
   // relee con IA: se delega en el lector fijo, que saca el texto con pdf.js.
-  if (!REEMPLAZAR && hasFixedPdfReader(f.originalName, String(f.extension))) {
+  const perfilesConocidos = (f.detectedProfiles ?? [])
+    .filter((perfil) => perfil.strength === "fuerte").map((perfil) => perfil.id);
+  if (!REEMPLAZAR && hasFixedPdfReader(f.originalName, String(f.extension), perfilesConocidos)) {
     try {
       execFileSync("node", ["scripts/lector-fijo-pdf.mjs"], { stdio: "inherit", env: { ...process.env, FILE_ID: f.id, SOLO_COMPROBAR: "0" } });
     } catch {

@@ -190,9 +190,9 @@ test("migración 0032: auto_publish aditiva, con snapshot y journal en cadena", 
   const journal = JSON.parse(
     await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"),
   );
-  const ultima = journal.entries.at(-1);
-  assert.equal(ultima.idx, 32);
-  assert.equal(ultima.tag, "0032_auto_publish_expediente");
+  const entrada = journal.entries.find((e) => e.tag === "0032_auto_publish_expediente");
+  assert.equal(entrada.idx, 32);
+  assert.equal(journal.entries[31].tag, "0031_cola_durable_outbox");
 
   const snapshot = JSON.parse(
     await readFile(new URL("../drizzle/meta/0032_snapshot.json", import.meta.url), "utf8"),

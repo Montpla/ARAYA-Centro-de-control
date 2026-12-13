@@ -1,78 +1,39 @@
 import "server-only";
 
 import { buildDashboardBootstrap } from "./dashboard-bootstrap";
-import { ganttTaskTemplate } from "./gantt-data";
 import {
   LIVE_DATA_ROOTS,
   LiveDataMap,
   LiveDataValue,
   materializeLiveRoot,
 } from "./live-data";
+import { EsquemaDato, LIVE_DATA_SCHEMA, NodoEscalar } from "./live-data-schema";
+
+// Contrato del dato vivo (Fase 3): valida contra el registro declarado y
+// versionado de lib/live-data-schema.ts, no contra la semilla demo. La
+// semilla sigue sirviendo como ejemplo para la extracción por IA y como
+// línea base de posiciones (qué índice existe ya), pero la forma exigida
+// —campos, opcionales, enums, listas que crecen— la declara el registro.
+//
+// Cada rechazo lleva motivos acumulados con código estable, ruta y mensaje
+// en español, para que la publicación por grupos pueda decir por qué se
+// apartó cada clave en vez de tumbar el lote con un error genérico.
 
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_ARRAY_ITEMS = 1_000;
-const PERCENT_FIELD = /(?:percent|percentage|progress|porcentaje|avance[_ -]?f[ií]sico|completion|occupancy)/i;
-const DATE_FIELD = /^(?:date|fecha|start|finish|baselineFinish|forecastFinish|startDate|endDate|dueDate|paymentDate|deliveryDate|createdAt|updatedAt|reviewedAt|publishedAt|cutoff|declaredCutoff|lastUpdated|savedAt|issuedAt)$/i;
-const ENUM_FIELD = /^(?:status|state|phase|stage|currency|priority|severity|risk|condition)$/i;
-const IDENTITY_FIELD = /^(?:id|code|unitId|apartmentId|buildingId|supplierId|invoiceId)$/i;
+const MAX_MOTIVOS = 20;
 const SAFE_IDENTITY = /^[\p{L}\p{N}][\p{L}\p{N}._:/ -]{0,79}$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/;
-const APPENDABLE_ARRAY_PATHS = new Set([
-  "buildings",
-  "buildings.*.units",
-  "discoveredSections",
-  "safetyWeeklySeries",
-  "urbanismAreas",
-  // Un informe puede traer una disciplina de urbanismo que la lista viva aún
-  // no tiene (p. ej. "Elementos urbanos": parque abierto y caminerías).
-  "urbanismReportAreas",
-]);
-const OPTIONAL_OBJECT_FIELDS: Record<string, Record<string, unknown>> = {
-  "reprogrammedFlowAudit": { sourceFileId: "", sourceName: "" },
-  "reprogrammedFlowScopes.*": { advancesAccumulatedDop: 0, actualWithAdvancesDop: 0 },
-  "discoveredSections.*": {
-    // Legacy blocks did not carry visualization metadata. A later report may
-    // upgrade the same stable section without changing its identity.
-    visualization: "list",
-    unit: "",
-    series: [{ label: "", value: 0 }],
-  },
-  "buildings.*": {
-    mapCoordinates: {
-      visual: { x: 0, y: 0 },
-      technical: { x: 0, y: 0 },
-    },
-    // Avance por fase del plan de obra. Un edificio dado de alta por un
-    // informe no lo trae: llega después con el primer plan de Project.
-    phases: [{ id: "", name: "", progress: 0 }],
-    constructionDisciplines: [{ name: "", progress: 0 }],
-  },
-  "monthlyPlan.*": {
-    // Plan reprogramado: sólo existe desde el mes de la reprogramación y lo
-    // publica el Informe Ejecutivo desde su gráfico de Curva S.
-    reprogrammed: 0,
-    reprogrammedBuildingsProgress: 0,
-    reprogrammedUrbanismProgress: 0,
-    originalDocumentProgress: 0,
-    // Total ponderado de la cubicación del mes: base del avance provisional.
-    cubicacionProgress: 0,
-  },
-  "urbanismAreas.*": {
-    mapCoordinates: {
-      visual: { x: 0, y: 0, short: "" },
-      technical: { x: 0, y: 0, short: "" },
-    },
-  },
+
+export type MotivoRechazo = {
+  codigo: string;
+  ruta: string;
+  mensaje: string;
 };
 
-const EMPTY_ARRAY_ITEM_TEMPLATES: Record<string, unknown> = {
-  "ganttSchedules.buildings.tasks": ganttTaskTemplate,
-  "ganttSchedules.urbanism.tasks": ganttTaskTemplate,
-  // Empty legacy arrays may grow when a later weekly/monthly report adds the
-  // missing detail to the same discovered concept.
-  "discoveredSections.*.values": { label: "", value: "" },
-  "discoveredSections.*.series": { label: "", value: 0 },
-};
+export type ResultadoContrato =
+  | { valid: true; reason: ""; motivos: [] }
+  | { valid: false; reason: string; motivos: MotivoRechazo[] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -91,294 +52,49 @@ function buildContractRoots() {
 
 const contractRoots = buildContractRoots();
 
-// Expuesto para que la extracción por IA pueda mostrarle al modelo los
-// nombres de campo reales que el contrato va a exigir, en vez de dejarlo
-// adivinar sinónimos que luego se rechazan en silencio.
+// Ejemplo equivalente para que la extracción por IA pueda mostrarle al
+// modelo los nombres de campo reales que el contrato va a exigir, en vez de
+// dejarlo adivinar sinónimos que luego se rechazan. Es un ejemplo, no la
+// fuente del contrato: la forma la declara lib/live-data-schema.ts.
 export function getContractRootsSnapshot(): LiveDataMap {
   return contractRoots as LiveDataMap;
 }
 
-function fallbackArrayItem(path: string) {
-  if (/^ganttSchedules\.(buildings|urbanism)\.tasks$/.test(path)) return ganttTaskTemplate;
-  // Los bloques descubiertos empiezan sin ningún elemento, así que no hay de
-  // dónde deducir su forma cuando llega el primero. Esta plantilla es la que
-  // permite que el contenedor crezca solo desde vacío: sin ella, el primer
-  // bloque que la lectura descubriera se rechazaría por "ruta que no existe".
-  // Ojo con la clave: se consulta por la ruta de la LISTA, no la del elemento
-  // (para las unidades es "buildings.*.units", no "buildings.*.units.*"). Con
-  // "discoveredSections.*" nunca coincidía y el primer bloque se rechazaba por
-  // "la ruta no existe en el modelo autorizado".
-  if (path === "discoveredSections") {
-    return {
-      id: "",
-      title: "",
-      description: "",
-      area: "",
-      evidence: "",
-      confidence: 0,
-      sourceName: "",
-      detectedAt: "",
-      values: [{ label: "", value: "" }],
-      visualization: "list",
-      unit: "",
-      series: [{ label: "", value: 0 }],
-    };
-  }
-  if (path === "safetyWeeklySeries") {
-    return {
-      week: "",
-      startDate: "",
-      endDate: "",
-      cutoff: "",
-      eventsWeek: null,
-      eventsCumulative: 0,
-      personnel: 0,
-      hoursWeek: 0,
-      hoursCumulative: 0,
-      observationsWeek: 0,
-      observationsCumulative: 0,
-      meetingsWeek: 0,
-      meetingsCumulative: 0,
-      inspectionsWeek: 0,
-      inspectionsCumulative: 0,
-      openActions: 0,
-    };
-  }
-  if (path === "buildings.*.units") {
-    const baselineBuildings = contractRoots.buildings;
-    if (Array.isArray(baselineBuildings)) {
-      const baselineBuilding = baselineBuildings.find(isRecord);
-      const units = baselineBuilding?.units;
-      if (Array.isArray(units)) return units.find((item) => item != null);
-    }
-  }
-  return undefined;
+type NodoEsquema = Exclude<EsquemaDato, string>;
+
+function tipoDe(esquema: EsquemaDato): string {
+  return typeof esquema === "string" ? esquema : esquema.tipo;
 }
 
-function normalizedPath(path: string[]) {
-  return path.map((segment) => /^\d+$/.test(segment) ? "*" : segment).join(".");
+function esOpcional(esquema: EsquemaDato): boolean {
+  return typeof esquema !== "string" && esquema.opcional === true;
 }
 
-function collectKnownEnums(
-  value: unknown,
-  path: string[],
-  output: Map<string, Set<string>>,
-) {
-  if (Array.isArray(value)) {
-    for (const item of value) collectKnownEnums(item, [...path, "*"], output);
-    return;
-  }
-  if (!isRecord(value)) return;
-  for (const [key, nested] of Object.entries(value)) {
-    const nextPath = [...path, key];
-    if (typeof nested === "string" && ENUM_FIELD.test(key) && nested) {
-      const pathKey = normalizedPath(nextPath);
-      const values = output.get(pathKey) ?? new Set<string>();
-      values.add(nested);
-      output.set(pathKey, values);
-    }
-    collectKnownEnums(nested, nextPath, output);
-  }
+function esNullable(esquema: EsquemaDato): boolean {
+  return typeof esquema !== "string" && esquema.nullable === true;
 }
 
-const knownEnums = new Map<string, Set<string>>();
-for (const [root, value] of Object.entries(contractRoots)) {
-  collectKnownEnums(value, [root], knownEnums);
+function nombreTipo(valor: unknown): string {
+  if (valor === null) return "null";
+  if (Array.isArray(valor)) return "una lista";
+  if (isRecord(valor)) return "un objeto";
+  if (typeof valor === "string") return "texto";
+  if (typeof valor === "number") return "un número";
+  if (typeof valor === "boolean") return "un booleano";
+  return typeof valor;
 }
 
-function expectedAtPath(rootName: string, root: unknown, segments: string[]) {
-  let current = root;
-  const fullNormalizedPath = [rootName];
-  const normalizedSegments: string[] = [];
-  let arrayElement: { items: unknown[]; index: number; append: boolean } | null = null;
-  for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
-    const segment = segments[segmentIndex];
-    if (FORBIDDEN_SEGMENTS.has(segment)) return null;
-    if (Array.isArray(current)) {
-      const currentArray = current;
-      if (!/^\d+$/.test(segment)) return null;
-      const index = Number(segment);
-      if (!Number.isSafeInteger(index) || index < 0 || index > currentArray.length) return null;
-      const missingSlot = index < currentArray.length && currentArray[index] == null;
-      if (missingSlot) return null;
-      const append = index === currentArray.length;
-      const earlierGap = Array.from({ length: index }, (_, itemIndex) => currentArray[itemIndex])
-        .some((item) => item == null);
-      if (append && (
-        !APPENDABLE_ARRAY_PATHS.has(fullNormalizedPath.join(".")) ||
-        segmentIndex !== segments.length - 1 ||
-        earlierGap
-      )) return null;
-      arrayElement = { items: currentArray, index, append };
-      current = withAlwaysNullableFields(append
-        ? currentArray.find((item) => item != null) ?? fallbackArrayItem(fullNormalizedPath.join("."))
-        : rowTemplateWithNullableSiblings(currentArray, index), fullNormalizedPath.join("."));
-      if (current === undefined) return null;
-      normalizedSegments.push("*");
-      fullNormalizedPath.push("*");
-      continue;
-    }
-    if (!isRecord(current)) return null;
-    if (Object.hasOwn(current, segment)) {
-      current = current[segment];
-    } else {
-      const optional = OPTIONAL_OBJECT_FIELDS[fullNormalizedPath.join(".")]?.[segment];
-      if (optional === undefined) return null;
-      current = optional;
-    }
-    arrayElement = null;
-    normalizedSegments.push(segment);
-    fullNormalizedPath.push(segment);
+function nombreTipoEsperado(tipo: string): string {
+  switch (tipo) {
+    case "texto": return "texto";
+    case "numero": return "un número";
+    case "booleano": return "un booleano";
+    case "lista": return "una lista";
+    case "objeto":
+    case "mapa": return "un objeto";
+    case "nulo": return "null";
+    default: return tipo;
   }
-  return { expected: current, normalizedSegments, arrayElement };
-}
-
-// Marks a field that is null in some rows of an expected array-of-records
-// and a concrete value in others (e.g. monthlyPlan.actual: reported months
-// carry a number, unreported ones are null). Positional matching against a
-// single row would otherwise permanently lock that field to whichever state
-// the row at that exact index happened to have — a nullable progress field
-// like "the actual for jul-26" could never move from null to a real number
-// through a whole-array publish, which is exactly the case a monthly Curva S
-// update needs. Constructed by mergedArrayTemplate below (whole-array publish)
-// and by rowTemplateWithNullableSiblings (single-element publish); only ever
-// consumed by matchesContract's own recursion, so it can never collide with
-// real extracted data.
-class NullableTemplate {
-  constructor(public readonly example: unknown) {}
-}
-
-// Campos que pueden ser null aunque todas las filas ya publicadas lleven un
-// número. eventsWeek es null cuando el reporte sólo imprime el acumulado de
-// accidentes; si la serie vigente sólo tiene semanas con número (p. ej. sólo
-// la S4), la plantilla deducida lo exigiría numérico y rechazaba la serie
-// entera de cualquier otro reporte semanal.
-// Un reporte semanal puede no traer alguna cifra: vacío (null) es «no consta»,
-// nunca un cero inventado. Ver normalizeSafetyWeeklyRow en
-// lib/narrative-update-scope.ts.
-const ALWAYS_NULLABLE_ROW_FIELDS: Record<string, string[]> = {
-  safetyWeeklySeries: [
-    "eventsWeek", "eventsCumulative", "personnel", "hoursWeek", "hoursCumulative",
-    "observationsWeek", "observationsCumulative", "meetingsWeek", "meetingsCumulative",
-    "inspectionsWeek", "inspectionsCumulative", "openActions",
-  ],
-};
-
-function withAlwaysNullableFields(template: unknown, arrayPath: string): unknown {
-  const fields = ALWAYS_NULLABLE_ROW_FIELDS[arrayPath];
-  if (!fields || !isRecord(template)) return template;
-  const result: Record<string, unknown> = { ...template };
-  for (const field of fields) {
-    const value = result[field];
-    if (value === undefined || value === null || value instanceof NullableTemplate) continue;
-    result[field] = new NullableTemplate(value);
-  }
-  return result;
-}
-
-function mergedArrayTemplate(expected: unknown[]): unknown {
-  if (!expected.length) return undefined;
-  if (!expected.every(isRecord)) return expected[0];
-  const keys = new Set<string>();
-  for (const item of expected) {
-    for (const key of Object.keys(item as Record<string, unknown>)) keys.add(key);
-  }
-  const merged: Record<string, unknown> = {};
-  for (const key of keys) {
-    let nonNullExample: unknown;
-    let sawNull = false;
-    for (const item of expected) {
-      const value = (item as Record<string, unknown>)[key];
-      if (value === null) sawNull = true;
-      else if (nonNullExample === undefined) nonNullExample = value;
-    }
-    merged[key] = nonNullExample === undefined
-      ? null
-      : sawNull ? new NullableTemplate(nonNullExample) : nonNullExample;
-  }
-  return merged;
-}
-
-// La misma necesidad que mergedArrayTemplate, pero para publicar un único
-// elemento del array (p. ej. "monthlyPlan.14.actual") en vez del array
-// entero. expectedAtPath resuelve ese elemento indexando directamente en el
-// array de referencia, así que sin esto el campo hereda el null literal de
-// esa fila -el mes de corte, que todavía no tenía "actual"- y ningún dato
-// nuevo podía publicarse ahí nunca, aunque el mismo mes sí aceptara su
-// "planned" (siempre numérico) o aceptara el mismo cambio a través de un
-// publish del array completo. Sólo sustituye campos que son null en esta
-// fila y no lo son en alguna fila hermana; el resto de la fila no cambia.
-function rowTemplateWithNullableSiblings(items: unknown[], index: number): unknown {
-  const row = items[index];
-  if (!isRecord(row)) return row;
-  const merged: Record<string, unknown> = { ...row };
-  for (const [key, value] of Object.entries(row)) {
-    if (value !== null) continue;
-    for (const sibling of items) {
-      if (!isRecord(sibling)) continue;
-      const siblingValue = sibling[key];
-      if (siblingValue !== null && siblingValue !== undefined) {
-        merged[key] = new NullableTemplate(siblingValue);
-        break;
-      }
-    }
-  }
-  return merged;
-}
-
-function matchesContract(
-  expected: unknown,
-  actual: unknown,
-  path: string[],
-  depth = 0,
-): boolean {
-  if (depth > 16) return false;
-  if (expected instanceof NullableTemplate) {
-    return actual === null || matchesContract(expected.example, actual, path, depth + 1);
-  }
-  if (expected === null) return actual === null;
-  if (typeof expected === "number") return typeof actual === "number" && Number.isFinite(actual);
-  if (typeof expected === "string" || typeof expected === "boolean") {
-    return typeof actual === typeof expected;
-  }
-  if (Array.isArray(expected)) {
-    if (!Array.isArray(actual) || actual.length > MAX_ARRAY_ITEMS) return false;
-    const emptyTemplate = EMPTY_ARRAY_ITEM_TEMPLATES[path.join(".")];
-    if (expected.length === 0 && emptyTemplate === undefined) return actual.length === 0;
-    const template = withAlwaysNullableFields(
-      expected.length === 0
-        ? emptyTemplate
-        : mergedArrayTemplate(expected) ?? expected[0],
-      path.join("."),
-    );
-    return actual.every((item) => matchesContract(
-      template,
-      item,
-      [...path, "*"],
-      depth + 1,
-    ));
-  }
-  if (!isRecord(expected) || !isRecord(actual)) return false;
-  const expectedKeys = Object.keys(expected);
-  const actualKeys = Object.keys(actual);
-  const optionalFields = OPTIONAL_OBJECT_FIELDS[path.join(".")] ?? {};
-  // Una plantilla fusionada (mergedArrayTemplate) hereda las claves de TODOS
-  // los elementos del array, así que un campo opcional (p. ej. "visualization"
-  // en discoveredSections.*, que los bloques legacy nunca llevaron) puede
-  // acabar exigido aquí solo porque otro elemento del mismo array sí lo tiene.
-  // Sin esta excepción, esos elementos legacy siempre fallaban el contrato de
-  // su propio dato ya publicado.
-  if (!expectedKeys.every((key) => Object.hasOwn(actual, key) || Object.hasOwn(optionalFields, key))) return false;
-  return actualKeys.every((key) => {
-    if (FORBIDDEN_SEGMENTS.has(key)) return false;
-    const expectedValue = Object.hasOwn(expected, key) ? expected[key] : optionalFields[key];
-    return expectedValue !== undefined && matchesContract(
-      expectedValue,
-      actual[key],
-      [...path, key],
-      depth + 1,
-    );
-  });
 }
 
 function validIsoDate(value: string) {
@@ -393,163 +109,504 @@ function validIsoDate(value: string) {
   return Number.isFinite(Date.parse(value));
 }
 
-function isPercentagePath(path: string[]) {
-  const field = path.at(-1) ?? "";
-  return PERCENT_FIELD.test(field) ||
-    (path[0] === "monthlyPlan" && (field === "planned" || field === "actual" || field === "reprogrammed"));
-}
+const MESES_ES: Record<string, number> = {
+  ene: 0, enero: 0, feb: 1, febrero: 1, mar: 2, marzo: 2, abr: 3, abril: 3,
+  may: 4, mayo: 4, jun: 5, junio: 5, jul: 6, julio: 6, ago: 7, agosto: 7,
+  sep: 8, sept: 8, septiembre: 8, oct: 9, octubre: 9, nov: 10, noviembre: 10,
+  dic: 11, diciembre: 11,
+};
 
-function identityKeyForArray(expected: unknown, actual: unknown[]) {
-  const expectedRecord = Array.isArray(expected) && isRecord(expected[0]) ? expected[0] : null;
-  const actualRecord = actual.find(isRecord);
-  const candidates = new Set([
-    ...Object.keys(expectedRecord ?? {}),
-    ...Object.keys(actualRecord ?? {}),
-  ]);
-  return [...candidates].find((key) => IDENTITY_FIELD.test(key)) ?? null;
-}
-
-function validateDomain(
-  expected: unknown,
-  actual: unknown,
-  path: string[],
-  depth = 0,
-  allowUnchangedLegacyDate = true,
-): string | null {
-  if (depth > 16) return "la estructura supera la profundidad permitida";
-  const field = path.at(-1) ?? "";
-  if (typeof actual === "number" && isPercentagePath(path) && (actual < 0 || actual > 100)) {
-    return "un porcentaje debe estar entre 0 y 100";
+// Índice absoluto (año*12+mes) de una etiqueta de mes, o null si no se
+// reconoce. Las etiquetas del plan se repiten entre años («jul» a secas), así
+// que sin año sólo se conoce el mes del calendario y el año lo fija la
+// posición en la secuencia.
+function mesDeEtiqueta(etiqueta: unknown): { mes: number; ano: number | null } | null {
+  if (typeof etiqueta !== "string") return null;
+  const texto = etiqueta.trim().toLowerCase();
+  const iso = /^(\d{4})-(\d{2})$/.exec(texto);
+  if (iso) {
+    const mes = Number(iso[2]) - 1;
+    return mes >= 0 && mes <= 11 ? { mes, ano: Number(iso[1]) } : null;
   }
-  if (
-    typeof actual === "number" &&
-    path.includes("mapCoordinates") &&
-    (field === "x" || field === "y") &&
-    (actual < 0 || actual > 100)
-  ) return "una coordenada del plano debe estar entre 0 y 100";
-  if (typeof actual === "string") {
-    const unchangedLegacyDate = allowUnchangedLegacyDate &&
-      typeof expected === "string" && actual === expected;
-    if (DATE_FIELD.test(field) && actual && !unchangedLegacyDate && !validIsoDate(actual)) {
-      return "una fecha debe usar formato ISO (AAAA-MM-DD)";
+  const nombrado = /^([a-záéíóú]+)(?:[\s._/-]+(\d{2,4}))?$/.exec(texto);
+  if (!nombrado || !(nombrado[1] in MESES_ES)) return null;
+  const ano = nombrado[2] ? (nombrado[2].length === 2 ? 2000 + Number(nombrado[2]) : Number(nombrado[2])) : null;
+  return { mes: MESES_ES[nombrado[1]], ano };
+}
+
+// La identidad de un mes del plan es su sitio en la secuencia: la lista debe
+// ser meses consecutivos. Repetir el mes anterior es mes_duplicado; cualquier
+// otro salto es mes_fuera_de_secuencia.
+function validarSecuenciaMensual(
+  etiquetas: unknown[],
+  ruta: string,
+  motivos: MotivoRechazo[],
+  indiceInicial = 0,
+) {
+  let anterior: { mes: number; ano: number | null } | null = null;
+  etiquetas.forEach((etiqueta, desplazamiento) => {
+    const indice = indiceInicial + desplazamiento;
+    const actual = mesDeEtiqueta(etiqueta);
+    if (!actual) {
+      anadirMotivo(
+        motivos, "mes_no_reconocido", `${ruta}.${indice}.month`,
+        `La etiqueta de mes «${String(etiqueta)}» de ${ruta}.${indice} no se reconoce.`,
+      );
+      anterior = null;
+      return;
     }
-    if (IDENTITY_FIELD.test(field) && (!actual || !SAFE_IDENTITY.test(actual))) {
-      return "un identificador no tiene un formato autorizado";
-    }
-    if (ENUM_FIELD.test(field)) {
-      const allowed = knownEnums.get(normalizedPath(path));
-      if (allowed?.size && !allowed.has(actual)) {
-        return `el estado o categoría '${actual}' no pertenece al catálogo autorizado`;
+    if (anterior) {
+      const mesEsperado = (anterior.mes + 1) % 12;
+      const anoEsperado = anterior.ano === null
+        ? null
+        : anterior.ano + (anterior.mes === 11 ? 1 : 0);
+      if (actual.mes === anterior.mes && (actual.ano === null || anterior.ano === null || actual.ano === anterior.ano)) {
+        anadirMotivo(
+          motivos, "mes_duplicado", `${ruta}.${indice}.month`,
+          `El mes «${String(etiqueta)}» ya existe en ${ruta}; no se puede repetir.`,
+        );
+      } else if (actual.mes !== mesEsperado || (actual.ano !== null && anoEsperado !== null && actual.ano !== anoEsperado)) {
+        anadirMotivo(
+          motivos, "mes_fuera_de_secuencia", `${ruta}.${indice}.month`,
+          `El mes «${String(etiqueta)}» rompe la secuencia consecutiva de ${ruta}.`,
+        );
       }
+      // El año inferido manda para el siguiente: si la etiqueta no lo trae,
+      // hereda el que le toca por posición.
+      anterior = { mes: actual.mes, ano: actual.ano ?? anoEsperado };
+      return;
     }
-    return null;
+    anterior = actual;
+  });
+}
+
+function anadirMotivo(motivos: MotivoRechazo[], codigo: string, ruta: string, mensaje: string) {
+  if (motivos.length < MAX_MOTIVOS) motivos.push({ codigo, ruta, mensaje });
+}
+
+function validarLibre(actual: unknown, ruta: string, motivos: MotivoRechazo[], profundidad: number) {
+  if (profundidad > 16) {
+    anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} supera la profundidad permitida.`);
+    return;
   }
   if (Array.isArray(actual)) {
-    if (actual.length > MAX_ARRAY_ITEMS) return "una colección supera 1.000 elementos";
-    const identityKey = identityKeyForArray(expected, actual);
-    if (identityKey) {
-      const identities = new Set<string>();
-      for (const item of actual) {
-        if (!isRecord(item)) return "una colección identificada contiene un elemento inválido";
-        const identity = item[identityKey];
-        if (typeof identity !== "string" || !SAFE_IDENTITY.test(identity) || identities.has(identity)) {
-          return `la colección contiene un ${identityKey} vacío, duplicado o inválido`;
-        }
-        identities.add(identity);
-      }
+    if (actual.length > MAX_ARRAY_ITEMS) {
+      anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} supera los 1.000 elementos.`);
+      return;
     }
-    const representative = Array.isArray(expected) ? expected[0] : undefined;
-    for (let index = 0; index < actual.length; index += 1) {
-      const expectedItem = Array.isArray(expected)
-        ? expected[index] ?? representative
-        : representative;
-      const error = validateDomain(
-        expectedItem,
-        actual[index],
-        [...path, "*"],
-        depth + 1,
-        allowUnchangedLegacyDate && Array.isArray(expected) && index < expected.length,
-      );
-      if (error) return error;
-    }
-    return null;
+    actual.forEach((item, indice) => validarLibre(item, `${ruta}.${indice}`, motivos, profundidad + 1));
+    return;
   }
   if (isRecord(actual)) {
-    for (const [key, value] of Object.entries(actual)) {
-      const expectedValue = isRecord(expected) ? expected[key] : undefined;
-      const optionalValue = OPTIONAL_OBJECT_FIELDS[path.join(".")]?.[key];
-      const error = validateDomain(
-        expectedValue === undefined ? optionalValue : expectedValue,
-        value,
-        [...path, key],
-        depth + 1,
-        allowUnchangedLegacyDate,
-      );
-      if (error) return error;
+    for (const [clave, valor] of Object.entries(actual)) {
+      if (FORBIDDEN_SEGMENTS.has(clave)) {
+        anadirMotivo(motivos, "ruta_no_autorizada", `${ruta}.${clave}`, `${ruta}.${clave} no es una ruta segura.`);
+        continue;
+      }
+      validarLibre(valor, `${ruta}.${clave}`, motivos, profundidad + 1);
     }
+    return;
   }
-  return null;
+  if (typeof actual === "number" && !Number.isFinite(actual)) {
+    anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser un número finito.`);
+  }
+}
+
+function validarValor(
+  esquema: EsquemaDato,
+  actual: unknown,
+  ruta: string,
+  motivos: MotivoRechazo[],
+  profundidad = 0,
+) {
+  if (profundidad > 16) {
+    anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} supera la profundidad permitida.`);
+    return;
+  }
+  const tipo = tipoDe(esquema);
+  if (tipo === "libre") {
+    validarLibre(actual, ruta, motivos, profundidad);
+    return;
+  }
+  if (actual === null) {
+    if (tipo === "nulo" || esNullable(esquema)) return;
+    anadirMotivo(
+      motivos, "tipo_incorrecto", ruta,
+      `${ruta} no admite null; se espera ${nombreTipoEsperado(tipo)}.`,
+    );
+    return;
+  }
+  const nodo = (typeof esquema === "string" ? null : esquema) as NodoEsquema | null;
+  switch (tipo) {
+    case "nulo":
+      anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser null y llegó ${nombreTipo(actual)}.`);
+      return;
+    case "texto": {
+      if (typeof actual !== "string") {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser texto y llegó ${nombreTipo(actual)}.`);
+        return;
+      }
+      const escalar = nodo as NodoEscalar | null;
+      if (escalar?.formato === "fecha" && actual &&
+        !validIsoDate(actual) && !(escalar.legado ?? []).includes(actual)) {
+        anadirMotivo(
+          motivos, "fecha_no_iso", ruta,
+          `${ruta} debe usar formato ISO (AAAA-MM-DD) y llegó «${actual}».`,
+        );
+      }
+      if (escalar?.formato === "identidad" && !SAFE_IDENTITY.test(actual)) {
+        anadirMotivo(
+          motivos, "identidad_invalida", ruta,
+          `${ruta} no tiene un formato de identificador autorizado.`,
+        );
+      }
+      if (escalar?.enum) {
+        const { politica, valores } = escalar.enum;
+        if (politica === "cerrado" && !valores.includes(actual)) {
+          anadirMotivo(
+            motivos, "enum_no_catalogado", ruta,
+            `${ruta} vale «${actual}», que no pertenece al catálogo autorizado (${valores.filter(Boolean).join(", ")}).`,
+          );
+        }
+        if (politica === "extensible" && !actual) {
+          anadirMotivo(motivos, "enum_no_catalogado", ruta, `${ruta} no puede quedar vacío.`);
+        }
+      }
+      return;
+    }
+    case "numero": {
+      if (typeof actual !== "number" || !Number.isFinite(actual)) {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser un número y llegó ${nombreTipo(actual)}.`);
+        return;
+      }
+      const escalar = nodo as NodoEscalar | null;
+      if (escalar?.formato === "porcentaje" && (actual < 0 || actual > 100)) {
+        anadirMotivo(
+          motivos, "porcentaje_fuera_de_rango", ruta,
+          `${ruta} es un porcentaje y debe estar entre 0 y 100.`,
+        );
+      }
+      if (escalar?.formato === "coordenada" && (actual < 0 || actual > 100)) {
+        anadirMotivo(
+          motivos, "porcentaje_fuera_de_rango", ruta,
+          `${ruta} es una coordenada del plano y debe estar entre 0 y 100.`,
+        );
+      }
+      return;
+    }
+    case "booleano":
+      if (typeof actual !== "boolean") {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser un booleano y llegó ${nombreTipo(actual)}.`);
+      }
+      return;
+    case "lista": {
+      const lista = nodo as Extract<NodoEsquema, { tipo: "lista" }>;
+      if (!Array.isArray(actual)) {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser una lista y llegó ${nombreTipo(actual)}.`);
+        return;
+      }
+      if (actual.length > MAX_ARRAY_ITEMS) {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} supera los 1.000 elementos.`);
+        return;
+      }
+      if (lista.identidad === "month") {
+        validarSecuenciaMensual(
+          actual.map((item) => (isRecord(item) ? item.month : undefined)),
+          ruta, motivos,
+        );
+      } else if (lista.identidad) {
+        const vistas = new Set<string>();
+        actual.forEach((item, indice) => {
+          const identidad = isRecord(item) ? item[lista.identidad as string] : undefined;
+          if (typeof identidad !== "string" || !identidad) return;
+          if (vistas.has(identidad)) {
+            anadirMotivo(
+              motivos, "identidad_duplicada", `${ruta}.${indice}.${lista.identidad}`,
+              `El identificador «${identidad}» se repite en ${ruta}.`,
+            );
+          }
+          vistas.add(identidad);
+        });
+      }
+      actual.forEach((item, indice) =>
+        validarValor(lista.elemento, item, `${ruta}.${indice}`, motivos, profundidad + 1));
+      return;
+    }
+    case "objeto": {
+      const objeto = nodo as Extract<NodoEsquema, { tipo: "objeto" }>;
+      if (!isRecord(actual)) {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser un objeto y llegó ${nombreTipo(actual)}.`);
+        return;
+      }
+      for (const [campo, esquemaCampo] of Object.entries(objeto.campos)) {
+        if (!Object.hasOwn(actual, campo)) {
+          if (!esOpcional(esquemaCampo)) {
+            anadirMotivo(
+              motivos, "campo_requerido_ausente", `${ruta}.${campo}`,
+              `Falta el campo requerido ${ruta}.${campo}.`,
+            );
+          }
+          continue;
+        }
+        validarValor(esquemaCampo, actual[campo], `${ruta}.${campo}`, motivos, profundidad + 1);
+      }
+      for (const campo of Object.keys(actual)) {
+        if (FORBIDDEN_SEGMENTS.has(campo)) {
+          anadirMotivo(motivos, "ruta_no_autorizada", `${ruta}.${campo}`, `${ruta}.${campo} no es una ruta segura.`);
+          continue;
+        }
+        if (Object.hasOwn(objeto.campos, campo)) continue;
+        if (objeto.camposLibres) {
+          validarLibre(actual[campo], `${ruta}.${campo}`, motivos, profundidad + 1);
+          continue;
+        }
+        anadirMotivo(
+          motivos, "campo_desconocido", `${ruta}.${campo}`,
+          `El campo ${ruta}.${campo} no está declarado en el esquema de ${ruta}.`,
+        );
+      }
+      return;
+    }
+    case "mapa": {
+      const mapa = nodo as Extract<NodoEsquema, { tipo: "mapa" }>;
+      if (!isRecord(actual)) {
+        anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} debe ser un objeto y llegó ${nombreTipo(actual)}.`);
+        return;
+      }
+      for (const [clave, valor] of Object.entries(actual)) {
+        if (FORBIDDEN_SEGMENTS.has(clave)) {
+          anadirMotivo(motivos, "ruta_no_autorizada", `${ruta}.${clave}`, `${ruta}.${clave} no es una ruta segura.`);
+          continue;
+        }
+        validarValor(mapa.valor, valor, `${ruta}.${clave}`, motivos, profundidad + 1);
+      }
+      return;
+    }
+    case "union": {
+      const union = nodo as Extract<NodoEsquema, { tipo: "union" }>;
+      const encaja = union.opciones.some((opcion) => {
+        const prueba: MotivoRechazo[] = [];
+        validarValor(opcion, actual, ruta, prueba, profundidad + 1);
+        return prueba.length === 0;
+      });
+      if (!encaja) {
+        anadirMotivo(
+          motivos, "tipo_incorrecto", ruta,
+          `${ruta} no coincide con ninguna de las formas declaradas.`,
+        );
+      }
+      return;
+    }
+    default:
+      anadirMotivo(motivos, "tipo_incorrecto", ruta, `${ruta} tiene un esquema no reconocido.`);
+  }
+}
+
+// Línea base de posiciones: qué elementos existen ya en cada lista. Sale del
+// estado vigente materializado sobre la semilla; la forma la manda el
+// registro, pero el índice al que se escribe tiene que existir o ser el
+// siguiente en una lista que crece.
+function lineaBaseRaiz(raiz: string, esquema: EsquemaDato): unknown {
+  if (Object.hasOwn(contractRoots, raiz)) return contractRoots[raiz];
+  switch (tipoDe(esquema)) {
+    case "lista": return [];
+    case "objeto":
+    case "mapa": return {};
+    case "texto": return "";
+    case "numero": return 0;
+    case "booleano": return false;
+    default: return null;
+  }
+}
+
+type ResolucionRuta = {
+  esquema: EsquemaDato;
+  // Cuando la clave nombra un elemento de lista (existente o alta), la
+  // identidad declarada y el estado de la lista para comprobarla.
+  elementoLista?: {
+    identidad?: string;
+    existentes: unknown[];
+    indice: number;
+    esAlta: boolean;
+  };
+  // Cuando la clave nombra directamente el campo identidad de un elemento
+  // existente, su valor vigente: la identidad no se renombra.
+  identidadVigente?: { campo: string; valor: unknown; rutaLista: string };
+};
+
+function resolverRuta(
+  raiz: string,
+  esquemaRaiz: EsquemaDato,
+  segmentos: string[],
+  vigente: unknown,
+  motivos: MotivoRechazo[],
+): ResolucionRuta | null {
+  let esquema: EsquemaDato = esquemaRaiz;
+  let actual: unknown = vigente;
+  let ruta = raiz;
+  let elementoLista: ResolucionRuta["elementoLista"];
+  let identidadVigente: ResolucionRuta["identidadVigente"];
+  for (let indice = 0; indice < segmentos.length; indice += 1) {
+    const segmento = segmentos[indice];
+    const esUltimo = indice === segmentos.length - 1;
+    const tipo = tipoDe(esquema);
+    if (tipo === "libre") {
+      return { esquema: "libre" };
+    }
+    if (tipo === "objeto") {
+      const objeto = esquema as Extract<NodoEsquema, { tipo: "objeto" }>;
+      if (!Object.hasOwn(objeto.campos, segmento)) {
+        if (objeto.camposLibres) return { esquema: "libre" };
+        anadirMotivo(
+          motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+          `La ruta ${ruta}.${segmento} no está declarada en el esquema de ${raiz}.`,
+        );
+        return null;
+      }
+      esquema = objeto.campos[segmento];
+      actual = isRecord(actual) ? actual[segmento] : undefined;
+      ruta = `${ruta}.${segmento}`;
+      continue;
+    }
+    if (tipo === "mapa") {
+      esquema = (esquema as Extract<NodoEsquema, { tipo: "mapa" }>).valor;
+      actual = isRecord(actual) ? actual[segmento] : undefined;
+      ruta = `${ruta}.${segmento}`;
+      continue;
+    }
+    if (tipo === "lista") {
+      const lista = esquema as Extract<NodoEsquema, { tipo: "lista" }>;
+      const existentes = Array.isArray(actual) ? actual : [];
+      if (!/^\d+$/.test(segmento)) {
+        anadirMotivo(
+          motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+          `La ruta ${ruta}.${segmento} no existe en el modelo autorizado; los elementos de ${ruta} se nombran por posición.`,
+        );
+        return null;
+      }
+      const posicion = Number(segmento);
+      if (!Number.isSafeInteger(posicion) || posicion > existentes.length) {
+        anadirMotivo(
+          motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+          `La ruta ${ruta}.${segmento} no existe en el modelo autorizado.`,
+        );
+        return null;
+      }
+      const esAlta = posicion === existentes.length;
+      // Denso a propósito: some() salta los huecos de un array disperso.
+      const huecoAnterior = Array.from({ length: posicion }, (_, i) => existentes[i])
+        .some((item) => item == null);
+      if (esAlta && (!lista.crece || !esUltimo || huecoAnterior)) {
+        anadirMotivo(
+          motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+          lista.crece
+            ? `Un elemento nuevo de ${ruta} se publica entero por su clave hija, sin huecos.`
+            : `La lista ${ruta} no crece por clave hija; un elemento nuevo entra publicando la lista entera.`,
+        );
+        return null;
+      }
+      if (!esAlta && existentes[posicion] == null) {
+        anadirMotivo(
+          motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+          `La ruta ${ruta}.${segmento} no existe en el modelo autorizado.`,
+        );
+        return null;
+      }
+      if (esUltimo) {
+        elementoLista = { identidad: lista.identidad, existentes, indice: posicion, esAlta };
+      } else if (lista.identidad && segmentos[indice + 1] === lista.identidad && indice + 1 === segmentos.length - 1 && !esAlta) {
+        const vigenteElemento = existentes[posicion];
+        identidadVigente = {
+          campo: lista.identidad,
+          valor: isRecord(vigenteElemento) ? vigenteElemento[lista.identidad] : undefined,
+          rutaLista: ruta,
+        };
+      }
+      esquema = lista.elemento;
+      actual = esAlta ? undefined : existentes[posicion];
+      ruta = `${ruta}.${segmento}`;
+      continue;
+    }
+    anadirMotivo(
+      motivos, "ruta_no_autorizada", `${ruta}.${segmento}`,
+      `La ruta ${ruta}.${segmento} no existe en el modelo autorizado.`,
+    );
+    return null;
+  }
+  return { esquema, elementoLista, identidadVigente };
 }
 
 export function validateLiveDataContract(
   key: string,
   valueJson: string,
   currentValues?: LiveDataMap,
-) {
-  const segments = key.split(".");
-  if (!segments.length || segments.some((segment) => !segment || FORBIDDEN_SEGMENTS.has(segment))) {
-    return { valid: false as const, reason: "la ruta no es segura" };
+): ResultadoContrato {
+  const motivos: MotivoRechazo[] = [];
+  const segmentos = key.split(".");
+  if (!segmentos.length || segmentos.some((segmento) => !segmento || FORBIDDEN_SEGMENTS.has(segmento))) {
+    anadirMotivo(motivos, "ruta_no_autorizada", key, `La ruta ${key} no es segura.`);
+    return { valid: false, reason: motivos[0].mensaje, motivos };
   }
-  const baselineRoot = contractRoots[segments[0]];
-  const root = currentValues && baselineRoot !== undefined
-    ? materializeLiveRoot(segments[0], baselineRoot, currentValues)
-    : baselineRoot;
-  if (root === undefined) return { valid: false as const, reason: "la raíz no está autorizada" };
-  const resolved = expectedAtPath(segments[0], root, segments.slice(1));
-  if (!resolved) return { valid: false as const, reason: "la ruta no existe en el modelo autorizado" };
-
+  const raiz = segmentos[0];
+  const registro = LIVE_DATA_SCHEMA[raiz];
+  if (!registro || !(LIVE_DATA_ROOTS as readonly string[]).includes(raiz)) {
+    anadirMotivo(motivos, "ruta_no_autorizada", key, `La raíz ${raiz} no está autorizada en el modelo vivo.`);
+    return { valid: false, reason: motivos[0].mensaje, motivos };
+  }
   let actual: unknown;
   try {
     actual = JSON.parse(valueJson) as unknown;
   } catch {
-    return { valid: false as const, reason: "el valor no es JSON válido" };
+    anadirMotivo(motivos, "json_no_valido", key, `El valor de ${key} no es JSON válido.`);
+    return { valid: false, reason: motivos[0].mensaje, motivos };
   }
-  if (!matchesContract(resolved.expected, actual, [segments[0], ...resolved.normalizedSegments])) {
-    return { valid: false as const, reason: "el tipo o la estructura no coincide con el modelo autorizado" };
-  }
-  if (resolved.arrayElement && isRecord(actual)) {
-    const identityKey = identityKeyForArray(resolved.arrayElement.items, [actual]);
-    if (identityKey) {
-      const identity = actual[identityKey];
-      const existingIdentities = resolved.arrayElement.items
-        .filter(isRecord)
-        .map((item) => item[identityKey]);
-      if (
-        typeof identity !== "string" ||
-        !SAFE_IDENTITY.test(identity) ||
-        (resolved.arrayElement.append
-          ? existingIdentities.includes(identity)
-          : identity !== existingIdentities[resolved.arrayElement.index])
-      ) {
-        return {
-          valid: false as const,
-          reason: resolved.arrayElement.append
-            ? "el nuevo identificador ya existe o no es válido"
-            : "un elemento existente no puede cambiar de identificador",
-        };
+  const vigente = currentValues
+    ? materializeLiveRoot(raiz, lineaBaseRaiz(raiz, registro.esquema), currentValues)
+    : lineaBaseRaiz(raiz, registro.esquema);
+  const resolucion = resolverRuta(raiz, registro.esquema, segmentos.slice(1), vigente, motivos);
+  if (!resolucion) return { valid: false, reason: motivos[0].mensaje, motivos };
+
+  validarValor(resolucion.esquema, actual, key, motivos);
+
+  const elemento = resolucion.elementoLista;
+  if (elemento?.identidad && isRecord(actual)) {
+    const identidad = actual[elemento.identidad];
+    const existentes = elemento.existentes
+      .filter(isRecord)
+      .map((item) => item[elemento.identidad as string]);
+    if (elemento.esAlta && elemento.identidad === "month" && typeof identidad === "string") {
+      const rutaLista = key.split(".").slice(0, -1).join(".");
+      validarSecuenciaMensual(
+        [...existentes, identidad], rutaLista, motivos,
+      );
+      // Sólo cuentan los motivos del mes nuevo, no los de la lista vigente.
+      for (let i = motivos.length - 1; i >= 0; i -= 1) {
+        if (motivos[i].ruta.startsWith(`${rutaLista}.`) &&
+          !motivos[i].ruta.startsWith(`${key}.`)) motivos.splice(i, 1);
       }
+    } else if (elemento.esAlta && typeof identidad === "string" && existentes.includes(identidad)) {
+      anadirMotivo(
+        motivos, "identidad_duplicada", `${key}.${elemento.identidad}`,
+        `El identificador «${identidad}» ya existe en la lista.`,
+      );
+    }
+    if (!elemento.esAlta && identidad !== existentes[elemento.indice]) {
+      anadirMotivo(
+        motivos, "identidad_cambiada", `${key}.${elemento.identidad}`,
+        `Un elemento existente no puede cambiar de ${elemento.identidad}.`,
+      );
     }
   }
-  const domainError = validateDomain(
-    resolved.expected,
-    actual,
-    [segments[0], ...resolved.normalizedSegments],
-    0,
-    !resolved.arrayElement?.append,
-  );
-  return domainError
-    ? { valid: false as const, reason: domainError }
-    : { valid: true as const, reason: "" };
+  if (resolucion.identidadVigente && actual !== resolucion.identidadVigente.valor) {
+    anadirMotivo(
+      motivos, "identidad_cambiada", key,
+      `Un elemento existente de ${resolucion.identidadVigente.rutaLista} no puede cambiar de ${resolucion.identidadVigente.campo}.`,
+    );
+  }
+
+  return motivos.length
+    ? { valid: false, reason: motivos[0].mensaje, motivos }
+    : { valid: true, reason: "", motivos: [] };
 }
 
 export function assertLiveDataContract(
@@ -558,7 +615,7 @@ export function assertLiveDataContract(
   currentValues?: LiveDataMap,
 ) {
   const result = validateLiveDataContract(key, valueJson, currentValues);
-  if (!result.valid) throw new Error(`El dato ${key} no es válido: ${result.reason}.`);
+  if (!result.valid) throw new Error(`El dato ${key} no es válido: ${result.reason}`);
 }
 
 function compareContractKeys(left: string, right: string) {
@@ -577,6 +634,8 @@ function compareContractKeys(left: string, right: string) {
   }
   return 0;
 }
+
+export { compareContractKeys };
 
 /** Validate against the effective state and each earlier no-gap append in the batch. */
 export function assertLiveDataContracts(
@@ -598,8 +657,8 @@ export function selectContractSafeUpdates<T extends { key: string; valueJson: st
 ) {
   const workingValues: LiveDataMap = { ...currentValues };
   const accepted: T[] = [];
-  for (const update of [...updates].sort((left,right) => compareContractKeys(left.key,right.key))) {
-    if (!eligible(update,workingValues) || !validateLiveDataContract(update.key,update.valueJson,workingValues).valid) continue;
+  for (const update of [...updates].sort((left, right) => compareContractKeys(left.key, right.key))) {
+    if (!eligible(update, workingValues) || !validateLiveDataContract(update.key, update.valueJson, workingValues).valid) continue;
     accepted.push(update);
     workingValues[update.key] = JSON.parse(update.valueJson) as LiveDataValue;
   }

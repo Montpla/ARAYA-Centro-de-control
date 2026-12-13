@@ -93,6 +93,8 @@ test("un archivo sin ficha no se restringe y la cubicación se reconoce sólo po
 
 test("la carga aplica la ficha antes de publicar y deja constancia de lo que ignora", async () => {
   const route = await readFile(new URL("../app/api/files/route.ts", import.meta.url), "utf8");
-  assert.match(route, /\.filter\(\(update\) => documentProfileAllowsKey\(candidate\.name, update\.key\)\)/);
+  // La ficha sale de la huella de contenido (Fase 3), no del nombre.
+  assert.match(route, /resolveDocumentProfiles\(candidate\.name, detectedProfiles\)/);
+  assert.match(route, /\.filter\(\(update\) => documentProfilesAllowKey\(resolvedProfiles\.profiles, update\.key\)\)/);
   assert.match(route, /quedan fuera del ámbito de «/);
 });

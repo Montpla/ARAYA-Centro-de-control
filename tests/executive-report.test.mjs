@@ -84,7 +84,19 @@ test("un informe sin alguna lámina se lee igual y lo avisa", async () => {
 test("la carga publica lo del informe con sus claves y secciones, sin IA", async () => {
   assert.equal(isExecutiveReportFile(NOMBRE, "pptx"), true);
   assert.equal(isExecutiveReportFile("Informe_Ejecutivo_ARAYA_Octubre.pdf", "pdf"), false);
-  assert.equal(await readExecutiveReportFixed({ bytes: await bytes(), extension: "pptx", sourceName: "comite-obra.pptx", sourceCurrency: "DOP", area: "obra" }), null);
+  // Fase 3: renombrado a neutro se lee igual, por su contenido.
+  const renombrado = await readExecutiveReportFixed({ bytes: await bytes(), extension: "pptx", sourceName: "documento-octubre.pptx", sourceCurrency: "DOP", area: "obra" });
+  assert.equal(renombrado.ok, true);
+  assert.deepEqual(renombrado.detectedProfiles.map((perfil) => [perfil.id, perfil.strength]), [["informe-ejecutivo", "fuerte"]]);
+  assert.ok(renombrado.updates.every((update) => update.detectedProfileId === "informe-ejecutivo"));
+  // Una presentación que no es el informe: null, sigue el flujo general/IA.
+  const comite = await readFile(new URL("./fixtures/comite-obra.pptx", import.meta.url));
+  assert.equal(await readExecutiveReportFixed({
+    bytes: comite.buffer.slice(comite.byteOffset, comite.byteOffset + comite.byteLength),
+    extension: "pptx", sourceName: "comite-obra.pptx", sourceCurrency: "DOP", area: "obra",
+  }), null);
+  // Basura con nombre neutro: no se sabe si es el informe, sigue el flujo.
+  assert.equal(await readExecutiveReportFixed({ bytes: new ArrayBuffer(64), extension: "pptx", sourceName: "documento.pptx", sourceCurrency: "DOP", area: "obra" }), null);
 
   const lectura = await readExecutiveReportFixed({ bytes: await bytes(), extension: "pptx", sourceName: NOMBRE, sourceCurrency: "DOP", area: "planificacion" });
   assert.equal(lectura.ok, true);

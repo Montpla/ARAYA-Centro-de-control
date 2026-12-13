@@ -16,6 +16,12 @@ export type LiveDataUpdate = {
   sourceCurrency?: "DOP" | "USD";
   sourceFileId?: string;
   sourceName?: string;
+  // Tipo detectado por contenido del que salió este dato (Fase 3,
+  // lib/document-fingerprint.ts). Es interno de la ingesta: decide la
+  // prioridad de esta clave en un archivo multipropósito y se retira al
+  // normalizar (normalizeLiveDataUpdates construye filas cerradas), así que
+  // nunca llega a publicarse.
+  detectedProfileId?: string;
 };
 
 export const LIVE_DATA_ROOTS = [
