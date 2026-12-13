@@ -9,10 +9,20 @@ Zona horaria del usuario: Europe/Madrid
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
 
-## Plan de arreglo por fases: PR apilados sin fusionar (13/12/2026)
+## Plan de arreglo por fases: desplegado y encendido (13/12/2026, noche)
 
-El plan de arreglo del 13/12/2026 se ejecutó en ramas apiladas,
-**ninguna fusionada ni desplegada todavía**. Esta sección es la memoria
+El plan de arreglo del 13/12/2026 se fusionó y desplegó en producción
+el mismo día con aprobación del dueño: PR #330, #331, #336
+(aprovisionamiento), #332, #333, #334 y #335, y encendido en #337
+(cola durable primero sólo `csv`, después todos los tipos) más
+`SUBIDA_DIRECTA_R2=1`. Migraciones D1 0031-0035 aplicadas en
+producción y contraste histórico protegido (`auto_publish=0`).
+Estado en producción: `COLA_DURABLE=1`, `COLA_DURABLE_TIPOS=""`
+(todos los tipos, conversiones pesadas excluidas) y
+`SUBIDA_DIRECTA_R2=1`, con binding de Queues `araya-archivos` +
+DLQ declarado. Apagar cualquier interruptor vuelve al circuito
+anterior. Pendiente de observar con la primera subida real del
+dueño; staging sigue apagado. Esta sección es la memoria
 común para Claude Code y Muse: si continúas el trabajo, parte de aquí
 y de `docs/operacion.md` (inventario, orden de fusión, encendido y
 reversión). Fusionar en `main` despliega producción automáticamente:
@@ -30,10 +40,10 @@ explícito, `0035` subida directa. Todas aditivas; no se deshacen.
 | --- | --- | --- | --- |
 | 0 registro de errores | #330 | `fase0-muse-registro-errores` | `[araya-error]` saneado + métricas por estado; sólo observa |
 | 1 panel honesto | #331 | `fase1-muse-panel-honesto` | ETag tras aplicar, cinta según estado, raíces in situ |
-| 2 cola durable | #332 | `fase2-muse-cola-durable` | `COLA_DURABLE=0`, `COLA_DURABLE_TIPOS=""` en prod. y staging |
+| 2 cola durable | #332 | `fase2-muse-cola-durable` | `COLA_DURABLE=1`, todos los tipos en prod.; staging apagado |
 | 3 contenido/esquema | #333 | `fase3-muse-contenido-esquema` | Huella de contenido; reglas por confirmar abajo |
-| 4 subida directa a R2 | #334 | `fase4-muse-subida-directa` | `SUBIDA_DIRECTA_R2=0` en prod. y staging |
-| 5 limpieza | apilado sobre #334 | `fase5-muse-limpieza` | Inventario y retiradas seguras; ver `docs/operacion.md` |
+| 4 subida directa a R2 | #334 | `fase4-muse-subida-directa` | `SUBIDA_DIRECTA_R2=1` en prod.; staging apagado |
+| 5 limpieza | #335 | `fase5-muse-limpieza` | Inventario y retiradas seguras; ver `docs/operacion.md` |
 
 **Fase 5 (limpieza), qué cambió:** inventario completo de vigilantes,
 crons, disparos fire-and-forget, arreglo automático y workflows en
