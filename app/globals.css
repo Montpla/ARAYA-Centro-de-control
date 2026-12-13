@@ -461,13 +461,16 @@ button {
 }
 
 .live-sync.syncing,
+.live-sync.error,
 .live-sync.offline {
   border-color: #ead6ad;
   color: #7a5011;
   background: var(--amber-soft);
 }
 
+.live-sync.error .live-dot,
 .live-sync.offline .live-dot,
+.live-data-ribbon.error .live-dot,
 .live-data-ribbon.offline .live-dot {
   background: var(--amber);
   box-shadow: 0 0 0 4px rgba(170, 116, 27, 0.1);
@@ -570,6 +573,7 @@ button {
 }
 
 .live-data-ribbon.syncing,
+.live-data-ribbon.error,
 .live-data-ribbon.offline {
   border-color: #ead6ad;
   color: #745a28;

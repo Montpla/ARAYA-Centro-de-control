@@ -36,6 +36,8 @@ import {
   type MasterPlanFeature,
 } from "../lib/site-plan-layout";
 import { computedView } from "../lib/computed-view";
+import { fetchWithEtag } from "../lib/conditional-fetch";
+import type { EtagState } from "../lib/conditional-fetch";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
 import { describeSafetySource } from "../lib/safety-source";
 import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
@@ -158,6 +160,7 @@ import {
   LiveDataMap,
   applyLiveValuesToTargets,
   requiresFinanceAccessForArea,
+  synchronizeLiveRootInPlace,
 } from "../lib/live-data";
 import {
   ArchivedReportSnapshot,
@@ -184,27 +187,17 @@ import type {
 // DashboardClient llama a esto en cada render (no sólo al montar). Sin este
 // guard, cada actualización de estado (cada poll de 5s) volvía a pisar todas
 // las variables módulo-nivel con la instantánea estática del SSR, borrando
-// en el acto cualquier valor recién derivado por synchronizeDerivedDashboardState()
-// que reasigna la variable a un objeto nuevo (spread) en vez de mutar el
-// existente in place. Los campos mutados in place (projectSnapshot.x = y,
-// monthlyPlan[i] = {...}) sobrevivían porque seguían siendo el mismo objeto;
-// los reasignados (juneReport = liveJuneReportFinance(...), etc.) no.
-// Sondeo condicional: cada endpoint de 5s guarda el ETag de su última
-// respuesta y lo reenvía en If-None-Match. Un 304 sin cuerpo significa "sin
-// cambios": el llamante conserva su estado (o el payload cacheado) y se evita
-// re-descargar el JSON completo en cada ciclo. Importante: Response.ok es
-// false en un 304, así que cada llamante comprueba status === 304 antes que
-// su manejo de error.
-type EtagState = { etag: string };
-
-async function fetchWithEtag(url: string, state: EtagState, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers);
-  if (state.etag) headers.set("If-None-Match", state.etag);
-  const response = await fetch(url, { ...init, cache: "no-store", headers });
-  const etag = response.headers.get("ETag");
-  if (response.ok && etag) state.etag = etag;
-  return response;
-}
+// en el acto cualquier valor recién derivado por synchronizeDerivedDashboardState().
+// Las raíces derivadas se sincronizan in situ (synchronizeLiveRootInPlace)
+// para que la variable del panel y el destino capturado en liveDataTargets
+// sigan siendo el mismo objeto; reasignar la variable a un objeto nuevo
+// (spread) los separaba y los valores vivos dejaban de llegar a la
+// interfaz.
+// Sondeo condicional (lib/conditional-fetch.ts): el ETag de cada endpoint
+// de 5 s sólo avanza cuando el llamante confirma con commitEtag() que ya
+// aplicó la respuesta. Si aplicar falla, el siguiente sondeo vuelve a
+// pedir el cuerpo completo en vez de recibir un 304 que daría por vistos
+// unos datos que nunca se pintaron.
 
 // Varios diálogos (role="dialog") solo se cerraban con clic en el fondo o en
 // el botón ×, sin responder a Escape como sí hacen la mayoría. Un hook
@@ -745,7 +738,7 @@ type DirectionReportPeriod = {
 };
 
 type LiveSyncState = {
-  status: "syncing" | "connected" | "offline";
+  status: "syncing" | "connected" | "error" | "offline";
   revision: number;
   refreshedAt: string;
   latestEvent: {
@@ -1489,24 +1482,39 @@ function synchronizeDerivedDashboardState() {
   // (los tres totales por sección); fiduciaryStatementSummary.balance
   // duplica esos mismos totales en un objeto de resumen aparte y se queda
   // congelado si nadie lo vuelve a sincronizar.
-  fiduciaryStatementSummary = liveFiduciaryStatementSummary(fiduciaryStatementSummary, fiduciaryBalanceSections);
-  fiduciaryManagementReconciliation = liveFiduciaryManagementReconciliation(fiduciaryManagementReconciliation, fiduciaryBalanceSections);
+  synchronizeLiveRootInPlace(
+    fiduciaryStatementSummary,
+    liveFiduciaryStatementSummary(fiduciaryStatementSummary, fiduciaryBalanceSections),
+  );
+  synchronizeLiveRootInPlace(
+    fiduciaryManagementReconciliation,
+    liveFiduciaryManagementReconciliation(fiduciaryManagementReconciliation, fiduciaryBalanceSections),
+  );
   // antonelyDetailTotals, typeABudgetSummary, juneDeviationSummary y
   // procurementAudit ya no se resincronizan aquí: se construyeron como
   // computedView en installDashboardBootstrap, así que cada lectura de uno
   // de sus campos recalcula sola sobre antonelyAdvances/typeABudgetChapters/
   // monthlyDeviationLines/procurementPackages actuales — no hay copia que
-  // resincronizar. juneReport y payablesReconciliation siguen el patrón
-  // anterior (reasignación explícita) porque tienen campos hermanos que no
-  // se derivan de nada y no conviene envolver el objeto entero.
-  juneReport = liveJuneReportFinance(
+  // resincronizar. juneReport y payablesReconciliation tienen campos
+  // hermanos que no se derivan de nada y no conviene envolver el objeto
+  // entero en un computedView: se derivan explícitamente, pero mutando la
+  // raíz in situ. Reasignar la variable separaba el objeto que lee la
+  // interfaz del destino capturado en liveDataTargets, y los valores
+  // vivos de los campos hermanos entraban en un objeto que nadie pintaba.
+  synchronizeLiveRootInPlace(
     juneReport,
-    antonelyDetailTotals,
-    antonelyBalanceLines,
-    financialProjection,
-    antonelyCostAccounts,
+    liveJuneReportFinance(
+      juneReport,
+      antonelyDetailTotals,
+      antonelyBalanceLines,
+      financialProjection,
+      antonelyCostAccounts,
+    ),
   );
-  payablesReconciliation = livePayablesReconciliation(payablesReconciliation, antonelyDetailTotals.payablesTotalDop);
+  synchronizeLiveRootInPlace(
+    payablesReconciliation,
+    livePayablesReconciliation(payablesReconciliation, antonelyDetailTotals.payablesTotalDop),
+  );
   // Espejo del cálculo del servidor (lib/spatial-live-data.ts). El avance por
   // apartamento y el ritmo de edificios se conservan como métricas de apoyo;
   // el avance físico oficial procede del último punto publicado de la Curva S.
@@ -1545,9 +1553,12 @@ function synchronizeDerivedDashboardState() {
     projectSnapshot.deviationPoints =
       Math.round((projectSnapshot.overallProgress - projectSnapshot.plannedProgress) * 100) / 100;
   }
-  reprogrammedFlowQualityIssues = liveReprogrammedFlowQualityIssues(
+  synchronizeLiveRootInPlace(
     reprogrammedFlowQualityIssues,
-    projectSnapshot.overallProgress,
+    liveReprogrammedFlowQualityIssues(
+      reprogrammedFlowQualityIssues,
+      projectSnapshot.overallProgress,
+    ),
   );
   // dataAuthorityMatrix decide el texto de "decision"/"status" en vivo
   // (avance físico, plan, CxP); se sincroniza aquí (con overallProgress y
@@ -1966,7 +1977,9 @@ function Header({
               ? `Tiempo real · v${liveSync.revision || "base"} · 5 s`
               : liveSync.status === "syncing"
                 ? "Sincronizando datos…"
-                : "Reconectando datos…"}
+                : liveSync.status === "error"
+                  ? `Sin sincronizar · v${liveSync.revision || "base"} · reintentando cada 5 s`
+                  : "Reconectando datos…"}
         </div>
         <button className="button secondary" onClick={onAsk} disabled={project.demo || !online}>
           Preguntar al agente
@@ -4834,13 +4847,14 @@ function SuppliersView({ suppliers, onAdd, currency, canAccessFinance }: { suppl
     const payablesEtag: EtagState = { etag: "" };
     const refreshPayables = async () => {
       try {
-        const response = await fetchWithEtag("/api/payables", payablesEtag);
+        const { response, commitEtag } = await fetchWithEtag("/api/payables", payablesEtag);
         if (response.status === 304) return;
         if (!response.ok) throw new Error("No se pudo consultar el detalle de facturas.");
         const payload = await response.json() as PayablesDataset;
         if (!active) return;
         setPayables(payload);
         setPayablesError("");
+        commitEtag();
       } catch (error) {
         if (!active) return;
         setPayablesError(error instanceof Error ? error.message : "No se pudo consultar el detalle de facturas.");
@@ -7773,7 +7787,7 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
           const knownQuery = page === 0 && knownIds.length
             ? `&known=${encodeURIComponent(knownIds.join(","))}`
             : "";
-          const response = await fetchWithEtag(
+          const { response, commitEtag } = await fetchWithEtag(
             `/api/files?includeDeleted=1&mode=changes&limit=100&after=${encodeURIComponent(cursor)}${knownQuery}`,
             changesEtagRef.current,
           );
@@ -7790,6 +7804,10 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
           cursor = payload.nextChangeCursor ?? cursor;
           changeCursorRef.current = cursor;
           setError("");
+          // Confirmar tras fusionar la página y avanzar el cursor, antes
+          // de pedir la siguiente: si algo de eso falla, la página se
+          // vuelve a pedir en el próximo sondeo.
+          commitEtag();
           if (!payload.hasMore) break;
         }
       } catch (refreshError) {
@@ -8088,7 +8106,7 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
 }
 
 async function fetchDataHistory(etag: EtagState) {
-  const response = await fetchWithEtag("/api/history", etag);
+  const { response, commitEtag } = await fetchWithEtag("/api/history", etag);
   if (response.status === 304) return null;
   const payload = await response.json() as {
     changes?: HistoryChange[];
@@ -8096,9 +8114,14 @@ async function fetchDataHistory(etag: EtagState) {
     error?: string;
   };
   if (!response.ok) throw new Error(payload.error ?? "No se pudo consultar el historial.");
+  // El ETag viaja con el payload y sólo se confirma cuando el panel ya lo
+  // pintó (DataHistoryPanel), no al recibirlo.
   return {
-    changes: payload.changes ?? [],
-    activity: payload.activity ?? [],
+    payload: {
+      changes: payload.changes ?? [],
+      activity: payload.activity ?? [],
+    },
+    commitEtag,
   };
 }
 
@@ -8114,11 +8137,12 @@ function DataHistoryPanel() {
     const historyEtag: EtagState = { etag: "" };
     const refresh = () => {
       void fetchDataHistory(historyEtag)
-        .then((payload) => {
-          if (!active || !payload) return;
-          setChanges(payload.changes);
-          setActivity(payload.activity);
+        .then((result) => {
+          if (!active || !result) return;
+          setChanges(result.payload.changes);
+          setActivity(result.payload.activity);
           setError("");
+          result.commitEtag();
         })
         .catch((refreshError: unknown) => {
           if (active) setError(refreshError instanceof Error ? refreshError.message : "No se pudo consultar el historial.");
@@ -9644,7 +9668,7 @@ export function DashboardClient({
   const controlRoomEtagRef = useRef<EtagState>({ etag: "" });
   const refreshControlRoom = useCallback(async () => {
     try {
-      const response = await fetchWithEtag("/api/control-room", controlRoomEtagRef.current);
+      const { response, commitEtag } = await fetchWithEtag("/api/control-room", controlRoomEtagRef.current);
       if (response.status === 304) {
         setControlRoomError("");
         return;
@@ -9653,6 +9677,7 @@ export function DashboardClient({
       if (!response.ok) throw new Error(payload.error || "Sala operativa no disponible.");
       setControlRoom(payload);
       setControlRoomError("");
+      commitEtag();
     } catch (refreshError) {
       setControlRoomError(
         refreshError instanceof Error ? refreshError.message : "Sala operativa no disponible.",
@@ -9900,7 +9925,7 @@ export function DashboardClient({
       if (notificationsRefreshing || !navigator.onLine) return;
       notificationsRefreshing = true;
       try {
-        const response = await fetchWithEtag("/api/notifications?limit=100", notificationsEtag, {
+        const { response, commitEtag } = await fetchWithEtag("/api/notifications?limit=100", notificationsEtag, {
           credentials: "same-origin",
         });
         if (response.status === 304) return;
@@ -9911,6 +9936,7 @@ export function DashboardClient({
           : [];
         if (active) {
           setServerNotifications((current) => mergeServerNotifications(current, incoming));
+          commitEtag();
         }
       } catch {
         // La bandeja local continúa funcionando cuando el servidor no responde.
@@ -9923,7 +9949,10 @@ export function DashboardClient({
       if (liveDataRefreshing) return;
       liveDataRefreshing = true;
       try {
-        const [liveResponse, dashboardResponse] = await Promise.all([
+        const [
+          { response: liveResponse, commitEtag: commitEtagLive },
+          { response: dashboardResponse, commitEtag: commitEtagDashboard },
+        ] = await Promise.all([
           fetchWithEtag("/api/live-data", liveEtag),
           fetchWithEtag("/api/dashboard", dashboardEtag),
         ]);
@@ -9959,8 +9988,6 @@ export function DashboardClient({
             ? Promise.resolve(cachedDashboard as DashboardPayload)
             : dashboardResponse.json() as Promise<DashboardPayload>,
         ]);
-        cachedLive = liveData;
-        cachedDashboard = dashboardData;
         if (!active) return;
         const refreshedUser = liveData.currentUser;
         if (
@@ -9999,12 +10026,26 @@ export function DashboardClient({
           refreshedAt: liveData.refreshedAt ?? new Date().toISOString(),
           latestEvent: liveData.latestEvent ?? null,
         });
+        // Sólo ahora, con la revisión ya aplicada y pintada, se cachean
+        // los payloads y se confirman ambos ETag. Antes esto se hacía al
+        // recibir: si el payload no era saludable o aplicar lanzaba, el
+        // siguiente sondeo recibía 304 contra la caché envenenada y la
+        // cinta decía «conectado» sin haber aplicado nunca la revisión.
+        cachedLive = liveData;
+        cachedDashboard = dashboardData;
+        commitEtagLive();
+        commitEtagDashboard();
       } catch (error) {
         // Sin este registro, un fallo al aplicar una revisión deshacía todo
         // el ciclo en silencio y el panel seguía con los valores base.
         console.error("[araya-sync] No se pudo aplicar la revisión viva", error);
         if (active) {
-          setLiveSync((current) => ({ ...current, status: "offline" }));
+          // «error» no es «offline»: hay conexión, pero la revisión no se
+          // pudo aplicar. Se conservan la revisión y el último evento
+          // anteriores para que la cinta diga qué se está mostrando de
+          // verdad; «sin conexión» lo decide el estado online del
+          // navegador, no este fallo.
+          setLiveSync((current) => ({ ...current, status: "error" }));
         }
       } finally {
         liveDataRefreshing = false;
@@ -10781,7 +10822,9 @@ export function DashboardClient({
             {activeProjectId === "araya"
               ? liveSync.status === "connected"
                 ? `Versión ${liveSync.revision || "base"} · refresco cada 5 s`
-                : "Reconectando sincronización…"
+                : liveSync.status === "error"
+                  ? `Sin sincronizar · se muestra la versión ${liveSync.revision || "base"} · reintentando cada 5 s`
+                  : "Reconectando sincronización…"
               : "Proyecto demo · datos simulados"}
           </small>
         </div>
@@ -10868,8 +10911,24 @@ export function DashboardClient({
         {activeProjectId === "araya" && (
           <div className={`live-data-ribbon ${online ? liveSync.status : "offline"}`} role="status" aria-live="polite">
             <span className="live-dot" />
-            <strong>{online ? "Centro de Control sincronizado" : "Modo sin conexión · solo lectura"}</strong>
-            <span>{online ? "Gráficas, cifras, porcentajes, cronograma y avance se actualizan automáticamente cada 5 segundos." : "Puedes consultar la última copia protegida. Cargas, informes y cambios se reactivarán al recuperar internet."}</span>
+            <strong>{!online
+              ? "Modo sin conexión · solo lectura"
+              : liveSync.status === "connected"
+                ? "Centro de Control sincronizado"
+                : liveSync.status === "syncing"
+                  ? "Sincronizando datos…"
+                  : liveSync.status === "error"
+                    ? "Revisión no aplicada"
+                    : "Reconectando datos…"}</strong>
+            <span>{!online
+              ? "Puedes consultar la última copia protegida. Cargas, informes y cambios se reactivarán al recuperar internet."
+              : liveSync.status === "connected"
+                ? "Gráficas, cifras, porcentajes, cronograma y avance se actualizan automáticamente cada 5 segundos."
+                : liveSync.status === "syncing"
+                  ? "Todavía no se ha aplicado la primera revisión viva; se muestra la base consolidada."
+                  : liveSync.status === "error"
+                    ? `Sin sincronizar · se muestra la revisión ${liveSync.revision ? `v${liveSync.revision}` : "base"} · reintentando cada 5 s`
+                    : "Esperando a recuperar la sincronización de datos."}</span>
             <em>
               {!online
                 ? offlineReady ? "Copia local preparada en este dispositivo" : "Conexión no disponible"

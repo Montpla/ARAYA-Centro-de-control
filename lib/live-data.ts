@@ -572,6 +572,23 @@ function replaceMutable(target: unknown, next: unknown, roots: ReadonlySet<objec
   }
 }
 
+/**
+ * Sincroniza una raíz derivada mutando el objeto que ya lee la interfaz,
+ * en vez de reasignar la variable a un objeto nuevo.
+ *
+ * liveDataTargets captura en el arranque las referencias a las raíces, y
+ * applyLiveValuesToTargets aplica cada revisión sobre esos destinos. Si la
+ * derivación reasignaba la variable del panel (juneReport =
+ * liveJuneReportFinance(...)), destino y variable dejaban de ser el mismo
+ * objeto: los valores vivos siguientes —incluidos los campos hermanos no
+ * derivados— entraban en el destino capturado y la interfaz seguía
+ * enseñando el objeto derivado, congelado. Mutar in situ conserva la
+ * identidad destino ≡ variable en cada ciclo.
+ */
+export function synchronizeLiveRootInPlace<T extends object>(target: T, derived: T): void {
+  replaceMutable(target, derived);
+}
+
 export function applyLiveValuesToTargets(
   values: LiveDataMap,
   targets: Record<string, unknown>,
