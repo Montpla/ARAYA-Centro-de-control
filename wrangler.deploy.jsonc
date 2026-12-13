@@ -40,9 +40,19 @@
     }
   ],
   "vars": {
-    "COLA_DURABLE": "0",
-    "COLA_DURABLE_TIPOS": "",
-    "SUBIDA_DIRECTA_R2": "0",
+    "COLA_DURABLE": "1",
+    "COLA_DURABLE_TIPOS": "csv",
+    "SUBIDA_DIRECTA_R2": "1",
     "R2_BUCKET_NAME": "araya-centro-control-files"
+  },
+  "queues": {
+    "producers": [{ "binding": "COLA_ARCHIVOS", "queue": "araya-archivos" }],
+    "consumers": [{
+      "queue": "araya-archivos",
+      "max_batch_size": 5,
+      "max_batch_timeout": 5,
+      "max_retries": 3,
+      "dead_letter_queue": "araya-archivos-dlq"
+    }]
   }
 }

@@ -157,10 +157,11 @@ test("listado completo: sigue el cursor más allá de los 200 recientes", async 
   assert.match(urls[2], /cursor=c2/);
 });
 
-test("contrato de la fase: interruptor apagado en wrangler y consumer declarado en el worker", async () => {
+test("contrato de encendido: cola declarada en wrangler y consumer en el worker", async () => {
   const deploy = JSON.parse(await readFile(new URL("../wrangler.deploy.jsonc", import.meta.url), "utf8"));
-  assert.equal(deploy.vars.COLA_DURABLE, "0");
-  assert.equal(deploy.queues, undefined, "la cola no se declara hasta crearla en la cuenta");
+  assert.equal(deploy.vars.COLA_DURABLE, "1");
+  assert.equal(deploy.queues.producers[0].queue, "araya-archivos");
+  assert.equal(deploy.queues.consumers[0].dead_letter_queue, "araya-archivos-dlq");
   const worker = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
   assert.match(worker, /async queue\(/);
   assert.match(worker, /drenarColaDurable/);
