@@ -251,3 +251,21 @@ export function esConversionPesada(extension: string, sizeBytes: number, largePd
 export function claveIdempotencia(fileId: string, tipo: TipoTrabajo = "procesar_archivo"): string {
   return `${tipo}:${fileId}`;
 }
+
+/**
+ * ¿Está un expediente dentro del alcance de la cola ahora mismo?
+ * Interruptor encendido, tipo migrado y no conversión pesada. Es el mismo
+ * criterio que aplica la subida al diferir; el barrido de atascados debe
+ * aplicar el mismo, o encender la cola «sólo para csv» encolaría también
+ * contrastes históricos de otros tipos (y .mpp/.xls/PDF grandes que la
+ * cola no procesa) en la primera pasada del cron. Fase 5.
+ */
+export function expedienteEnAlcanceCola(
+  env: Record<string, unknown>,
+  extension: string,
+  sizeBytes: number,
+  largePdfBytes: number,
+): boolean {
+  return tipoEnColaDurable(env, extension) &&
+    !esConversionPesada(extension, sizeBytes, largePdfBytes);
+}

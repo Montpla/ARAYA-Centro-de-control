@@ -84,17 +84,17 @@ test("la información sin campo crea secciones vivas con privacidad por área", 
 });
 
 test("el XLS de junio se conserva como antecedente y no puede reprocesarse", async () => {
-  const [route, supersede, script, decision] = await Promise.all([
+  // Fase 5: el workflow/script que aplicó el cierre una vez ya se retiró;
+  // lo que se protege aquí es la regla (antecedente conservado, sin
+  // reproceso), que vive en la ruta y en la decisión documentada.
+  const [route, supersede, decision] = await Promise.all([
     read("app/api/files/route.ts"),
     read("app/api/files/supersede/route.ts"),
-    read("scripts/cerrar-historico-junio.mjs"),
     read("historical/data-center/junio-2026/DECISION-avance-fisico-y-cubicaciones.md"),
   ]);
   assert.match(route, /!duplicate\.supersededAt/);
   assert.match(supersede, /supersededByFileId: replacement\.id/);
   assert.match(supersede, /status: "historico"/);
-  assert.match(script, /avance-fisico-y-cubicaciones-junio-2026\.xls/);
-  assert.match(script, /Number\(b\.publicationRevision \?\? -1\)/);
   assert.match(decision, /18,231973 %/);
   assert.match(decision, /no publica datos vivos/);
 });

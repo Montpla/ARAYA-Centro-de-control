@@ -7,6 +7,7 @@ import {
   colaDurableActiva,
   decidirTrasFallo,
   esConflictoCas,
+  expedienteEnAlcanceCola,
   leaseHasta,
   salidaAutomatica,
   type EstadoTrabajo,
@@ -27,6 +28,11 @@ import { registrarError, sanearMotivo } from "./registro-errores";
  * Interruptor: COLA_DURABLE en vars del Worker, apagado por defecto. Con
  * el interruptor apagado nadie encola y el circuito actual no cambia.
  */
+
+// Mismo umbral que LARGE_PDF_BYTES en lib/pdf-compression-trigger.ts; se
+// repite aquí para no importar ese módulo (arrastra el contexto de
+// petición de vinext) en el camino del cron.
+const PDF_GRANDE_BYTES = 15 * 1024 * 1024;
 
 type ColaBinding = { send: (mensaje: unknown) => Promise<void> };
 type Bucket = {
@@ -423,6 +429,10 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
         updatedAt: fila.updatedAt,
       });
       if (salida.accion !== "encolar") continue;
+      // Fase 5: mismo alcance que la subida al diferir. Sin esto, encender
+      // la cola para un tipo encolaría atascados de todos los tipos (y
+      // conversiones pesadas) en la primera pasada.
+      if (!expedienteEnAlcanceCola(entorno(), fila.extension, fila.sizeBytes, PDF_GRANDE_BYTES)) continue;
       await encolarProcesado({ fileId: fila.id, enqueuedBy: "barrido-cola-durable" });
       encolados += 1;
       if (encolados >= maxEncolados) break;

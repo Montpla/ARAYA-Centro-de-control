@@ -1,3 +1,4 @@
+import { esConversionPesada, tipoEnColaDurable } from "./cola-durable.ts";
 import { uploadNeedsVerification } from "./upload-verification.ts";
 
 // Vigilante de cargas que corre en Cloudflare (tarea programada del Worker,
@@ -14,6 +15,16 @@ import { uploadNeedsVerification } from "./upload-verification.ts";
 // Aquí sólo se decide QUÉ barridos hacen falta, con criterios algo más
 // amplios que los de cada barrido (que vuelve a comprobar los suyos): pedir
 // uno de más no hace daño, dejar uno sin pedir sí.
+//
+// Fase 5 (limpieza): el barrido «subidas» nació para rescatar expedientes
+// en «recibido»/«extraccion_en_curso» cuando el waitUntil moría. Con la
+// cola durable encendida para un tipo, ese rescate ya lo hacen el outbox
+// y el barrido de atascados del cron (lib/cola-durable-run.ts), así que el
+// vigilante deja de pedir el barrido de GitHub para esos tipos: se apaga
+// solo, tipo a tipo, al encender COLA_DURABLE/COLA_DURABLE_TIPOS. Con el
+// interruptor apagado, o para tipos no migrados y conversiones pesadas
+// (que la cola no toca), el barrido se sigue pidiendo como hasta ahora:
+// retirar el vigilante antes de encender la cola dejaría hueco.
 
 export type WatchdogFile = {
   id: string;
@@ -59,8 +70,17 @@ export function watchdogTime(value: string) {
 
 const extensionOf = (file: WatchdogFile) => String(file.extension ?? "").toLowerCase();
 
-/** Barridos que hay que pedir ahora para los archivos activos (no eliminados). */
-export function pendingSweeps(files: WatchdogFile[], nowMs: number): WatchdogSweep[] {
+/**
+ * Barridos que hay que pedir ahora para los archivos activos (no
+ * eliminados). `env` son las vars del Worker: con la cola durable
+ * encendida para el tipo de un expediente atascado, su rescate es del
+ * outbox y no se pide el barrido «subidas» de GitHub (ver cabecera).
+ */
+export function pendingSweeps(
+  files: WatchdogFile[],
+  nowMs: number,
+  env: Record<string, unknown> = {},
+): WatchdogSweep[] {
   const recent = files.filter((file) => {
     const created = watchdogTime(file.createdAt);
     return Number.isFinite(created) && nowMs - created <= MAX_AGE_MS;
@@ -70,8 +90,13 @@ export function pendingSweeps(files: WatchdogFile[], nowMs: number): WatchdogSwe
   const sweeps: WatchdogSweep[] = [];
 
   const stuck = recent.filter((file) =>
-    (file.processingStage === "recibido" && nowMs - watchdogTime(file.createdAt) > UPLOAD_GRACE_MS) ||
-    (file.processingStage === "extraccion_en_curso" && nowMs - watchdogTime(file.updatedAt) > EXTRACTION_LEASE_MS));
+    ((file.processingStage === "recibido" && nowMs - watchdogTime(file.createdAt) > UPLOAD_GRACE_MS) ||
+    (file.processingStage === "extraccion_en_curso" && nowMs - watchdogTime(file.updatedAt) > EXTRACTION_LEASE_MS)) &&
+    // Cubierto por la cola durable (outbox + barrido de atascados): no
+    // pedir además el reintento de GitHub, que competiría con el
+    // consumidor por el mismo expediente.
+    !(tipoEnColaDurable(env, extensionOf(file)) &&
+      !esConversionPesada(extensionOf(file), Number(file.sizeBytes), WATCHDOG_LARGE_PDF_BYTES)));
   if (stuck.length) {
     sweeps.push({ id: "subidas", workflow: "reintentar-subida-diferida.yml", inputs: {}, count: stuck.length, reason: `${stuck.length} subida(s) sin terminar de procesarse` });
   }

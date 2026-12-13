@@ -81,6 +81,13 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
 - `lib/cloudflare-watchdog.ts`, `lib/cloudflare-watchdog-run.ts`, `worker/index.ts` —
   **vigilante de cargas**: tarea programada de Cloudflare cada 15 minutos que pide a GitHub
   los barridos de seguridad cuando hay algo atascado, sin depender de sus cron.
+  Desde la Fase 5, con la cola durable encendida para un tipo deja de pedir el
+  barrido «subidas» para ese tipo (el rescate es del outbox).
+- `lib/cola-durable.ts`, `lib/cola-durable-run.ts` — **cola durable** (Fase 2):
+  outbox en D1 con lease/backoff y salida automática de contraste/observado,
+  tras `COLA_DURABLE` (apagado). `docs/operacion.md` es la guía de la pila de
+  fases 0-5: inventario de automatización, orden de fusión, encendido y
+  reversión; consúltala antes de retirar vigilantes o workflows.
 - `lib/accumulating-series.ts`, `lib/accumulating-sections.ts` — datos que se suman
   (una fila por semana; secciones del mismo nombre) en vez de sustituirse.
 - `lib/monthly-plan.ts` — Curva S; `applyProvisionalActual` estima el avance del mes
@@ -155,8 +162,10 @@ horas.
 
 GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_VERIFY_EMAIL`,
 `DEPLOY_VERIFY_PIN` (cuenta del dueño para leer producción desde los workflows),
-`CLAUDE_CODE_OAUTH_TOKEN`. Worker: `GITHUB_ACTIONS_TOKEN` (para lanzar workflows),
-`OPENAI_API_KEY`, claves VAPID de las notificaciones y, para la subida directa
+`CLAUDE_CODE_OAUTH_TOKEN`, `AUTOMERGE_TOKEN`. Worker: `GITHUB_ACTIONS_TOKEN`
+(para lanzar workflows), `OPENAI_API_KEY`, claves VAPID de las notificaciones,
+`COLA_INTERNA_TOKEN` para la cola durable cuando se active (aún sin crear;
+ver `docs/cola-durable.md`) y, para la subida directa
 de la Fase 4 cuando se active, `R2_S3_ACCESS_KEY_ID`,
 `R2_S3_SECRET_ACCESS_KEY` y `R2_ACCOUNT_ID` (aún sin crear; ver
 `docs/subida-directa-r2.md`).

@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { automationRuns } from "../db/schema";
@@ -69,7 +70,13 @@ export async function runCloudflareWatchdog(options: { token?: string; fetcher?:
       FROM uploaded_files f
       WHERE f.deleted_at = '' AND f.created_at >= datetime('now', '-3 days')
     `);
-    sweeps = pendingSweeps(files.map((file) => ({ ...file, verified: Boolean(file.verified) })), now.getTime());
+    // Las vars del Worker deciden si la cola durable ya cubre el rescate de
+        // un tipo (Fase 5): con COLA_DURABLE apagado no cambia nada.
+        sweeps = pendingSweeps(
+          files.map((file) => ({ ...file, verified: Boolean(file.verified) })),
+          now.getTime(),
+          env as unknown as Record<string, unknown>,
+        );
     due = dueSweeps(sweeps, lastDispatch, now.getTime());
     if (!sweeps.length) {
       summary = "Sin trabajo pendiente.";
