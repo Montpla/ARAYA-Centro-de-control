@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 05/12/2026
+Actualizado: 13/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -11,12 +11,68 @@ Zona horaria del usuario: Europe/Madrid
 
 ## Plan de arreglo por fases: PR apilados sin fusionar (13/12/2026)
 
-El plan de arreglo del 13/12/2026 se está ejecutando en ramas apiladas,
-**ninguna fusionada ni desplegada todavía**: Fase 0 (#330), Fase 1 (#331),
-Fase 2 cola durable (#332), Fase 3 contenido/esquema (#333) y Fase 4 subida
-directa a R2 (rama `fase4-muse-subida-directa`, PR apilado sobre #333).
-Fusionar despliega producción automáticamente: hace falta aprobación
-expresa del dueño, fase a fase, y prueba previa en staging.
+El plan de arreglo del 13/12/2026 se ejecutó en ramas apiladas,
+**ninguna fusionada ni desplegada todavía**. Esta sección es la memoria
+común para Claude Code y Muse: si continúas el trabajo, parte de aquí
+y de `docs/operacion.md` (inventario, orden de fusión, encendido y
+reversión). Fusionar en `main` despliega producción automáticamente:
+hace falta aprobación expresa del dueño, fase a fase, y prueba previa
+en staging. Migraciones antes que el código que las usa, con
+`migrate-d1.yml`, una a una (ojo: hoy sólo aplica a producción; la
+entrada `entorno` para staging quedó preparada pero no pudo subirse
+por la integración de GitHub —403 al tocar workflows— y hay que
+aplicarla con credenciales git o migrar staging con wrangler a mano;
+detalle en `docs/operacion.md`):
+`0031` outbox, `0032` auto_publish, `0033` perfiles, `0034` corte
+explícito, `0035` subida directa. Todas aditivas; no se deshacen.
+
+| Fase | PR | Rama | Interruptor / estado |
+| --- | --- | --- | --- |
+| 0 registro de errores | #330 | `fase0-muse-registro-errores` | `[araya-error]` saneado + métricas por estado; sólo observa |
+| 1 panel honesto | #331 | `fase1-muse-panel-honesto` | ETag tras aplicar, cinta según estado, raíces in situ |
+| 2 cola durable | #332 | `fase2-muse-cola-durable` | `COLA_DURABLE=0`, `COLA_DURABLE_TIPOS=""` en prod. y staging |
+| 3 contenido/esquema | #333 | `fase3-muse-contenido-esquema` | Huella de contenido; reglas por confirmar abajo |
+| 4 subida directa a R2 | #334 | `fase4-muse-subida-directa` | `SUBIDA_DIRECTA_R2=0` en prod. y staging |
+| 5 limpieza | apilado sobre #334 | `fase5-muse-limpieza` | Inventario y retiradas seguras; ver `docs/operacion.md` |
+
+**Fase 5 (limpieza), qué cambió:** inventario completo de vigilantes,
+crons, disparos fire-and-forget, arreglo automático y workflows en
+`docs/operacion.md`. Retiradas sólo correcciones puntuales ya
+aplicadas y manuales (36 → 31 workflows, un commit reversible por
+pieza). El barrido «subidas» del vigilante se apaga solo, tipo a tipo,
+al encender la cola; el barrido de atascados de la Fase 2 ahora respeta
+`COLA_DURABLE_TIPOS` y excluye conversiones pesadas (antes encolaba
+cualquier tipo al encender). El fallo del reparto de notificaciones
+queda en `[araya-error]`. Todo lo demás se queda con motivo y paso de
+retirada posterior en la guía: con la cola apagada, retirar el
+vigilante, el cron de reintento diferido o el arreglo automático de
+Claude dejaría hueco o es decisión del dueño (palancas documentadas,
+ninguna tocada).
+
+**Pasos manuales pendientes (Cloudflare, no consta que existan):**
+crear colas `araya-archivos`/`-dlq` y `araya-archivos-staging`/`-dlq`,
+secreto `COLA_INTERNA_TOKEN` por entorno y declarar producer/consumer
+en los wrangler (detalle en `docs/cola-durable.md`); token R2 Object
+Read & Write acotado a cada bucket, secretos `R2_S3_ACCESS_KEY_ID`,
+`R2_S3_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID` y CORS del bucket con el
+origen del panel (detalle en `docs/subida-directa-r2.md`). Sin eso, la
+cola no procesa y la subida directa responde «sin configurar»: no
+fingir que están activos.
+
+**Antes de encender la cola:** revisar los contrastes históricos.
+`0032` pone `auto_publish=1` por defecto también en expedientes que
+esperaban revisión manual deliberada; el barrido publicaría los sin
+discreancias del tipo que se encienda. Revisar por tipo antes de
+ampliar `COLA_DURABLE_TIPOS` (staging primero, `csv` primero).
+
+**Fase 3, reglas por confirmar por el dueño** (detalle y opciones en
+`docs/fase3-reglas-por-confirmar.md`, se mantiene el comportamiento
+actual donde era dudoso): rango del Excel maestro en el avance físico;
+si «Plan operativo» es siempre el maestro; fallback por extensión
+`.xml`/`.pptx`; Informe Ejecutivo en PDF frente a `.pptx`; ancla y
+ficha del Excel de avance; bloques sueltos en una presentación;
+prioridad del complemento de IA sin etiqueta; tipo no reconocido
+publicando con aviso; y semana del nombre distinta en Seguridad.
 
 **Fase 4 (subida directa a R2), estado:** código completo tras el
 interruptor `SUBIDA_DIRECTA_R2: "0"` en producción y staging. El panel
@@ -30,12 +86,6 @@ aditiva), confirmación de un solo uso y solo para quien la pidió, límites
 por tipo con mensaje claro (PDF/DWG 200 MB, MPP 100 MB, resto 50/25 MB) y
 barrido en el cron de 15 minutos que borra subidas caducadas sin confirmar.
 Si la vía directa no está disponible, el panel sigue con la subida
-habitual. **Falta lo manual en Cloudflare** (no consta que exista): token
-R2 Object Read & Write acotado a cada bucket, secretos del Worker
-`R2_S3_ACCESS_KEY_ID`, `R2_S3_SECRET_ACCESS_KEY` y `R2_ACCOUNT_ID`, y
-política CORS del bucket con el origen del panel. Detalle y orden de
-encendido (staging primero) en `docs/subida-directa-r2.md`. No fingir que
-está activo: sin esos pasos responde «sin configurar» y se usa la vía
 habitual.
 
 ## Plan «cargas sin intervención» y avance provisional (04/12/2026, noche)

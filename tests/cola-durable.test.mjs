@@ -8,6 +8,7 @@ import {
   decidirTrasFallo,
   esConflictoCas,
   esConversionPesada,
+  expedienteEnAlcanceCola,
   esEstadoFinal,
   esTransicionValida,
   esperaReintentoMs,
@@ -248,4 +249,26 @@ test("contrato autoPublish: se persiste al subir y la cola lee el valor guardado
   // observe/reopen ponen 0; reject conserva el valor previo.
   assert.match(revision, /requires_review = \?, auto_publish = \?, review_status = \?/);
   assert.match(revision, /rejected \? \(file\.autoPublish \? 1 : 0\) : 0/);
+});
+
+test("Fase 5: el alcance de la cola respeta tipos migrados y conversiones pesadas", () => {
+  const grande = 15 * 1024 * 1024;
+  // Apagada: nada está en alcance, el barrido no encola.
+  assert.equal(expedienteEnAlcanceCola({ COLA_DURABLE: "0" }, "csv", 100, grande), false);
+  // Encendida sólo para csv: un contraste histórico xlsx no entra.
+  const soloCsv = { COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "csv" };
+  assert.equal(expedienteEnAlcanceCola(soloCsv, "csv", 100, grande), true);
+  assert.equal(expedienteEnAlcanceCola(soloCsv, "xlsx", 100, grande), false);
+  // Encendida para todo: las conversiones pesadas siguen fuera.
+  const todo = { COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "" };
+  assert.equal(expedienteEnAlcanceCola(todo, "xlsx", 100, grande), true);
+  assert.equal(expedienteEnAlcanceCola(todo, "mpp", 100, grande), false);
+  assert.equal(expedienteEnAlcanceCola(todo, "xls", 100, grande), false);
+  assert.equal(expedienteEnAlcanceCola(todo, "pdf", grande + 1, grande), false);
+  assert.equal(expedienteEnAlcanceCola(todo, "pdf", 100, grande), true);
+});
+
+test("Fase 5: el barrido de atascados aplica el alcance antes de encolar", async () => {
+  const run = await readFile(new URL("../lib/cola-durable-run.ts", import.meta.url), "utf8");
+  assert.match(run, /expedienteEnAlcanceCola\(entorno\(\), fila\.extension, fila\.sizeBytes/);
 });
