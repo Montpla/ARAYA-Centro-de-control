@@ -23,6 +23,16 @@ import {
   projectDateForDisplay,
 } from "../lib/progress-model";
 import {
+  NOTA_AVANCE_CONJUNTO_APARTAMENTOS,
+  alcanceDisciplinasEdificios,
+  alcanceDisciplinasPlanificacion,
+  discrepanciaPresupuestoTipoA,
+  kpiDisponibleFinanzas,
+  paquetesConAvance,
+  porcentajeTerminadas,
+  saltosUnidadHorasSeguridad,
+} from "../lib/auditoria-valores";
+import {
   progressBandClass,
   progressBandDefinitions,
   type ProgressBandId,
@@ -3968,7 +3978,7 @@ function Planning() {
       <section className="stat-grid wide">
         <StatCard eyebrow="Avance físico" value={`${number.format(projectSnapshot.overallProgress)}%`} detail={`Plan ${number.format(projectSnapshot.plannedProgress)}% · ${latestActualIsProvisional(monthlyPlan) ? "provisional, estimado con la cubicación" : "fuente viva"}`} tone="warn" />
         <StatCard eyebrow="Fin previsto" value={projectSnapshot.forecastFinish} detail={`${projectSnapshot.deviationDays >= 0 ? "+" : ""}${projectSnapshot.deviationDays} días frente a base`} tone="danger" />
-        <StatCard eyebrow="Paquetes" value={`${workPackages.length}`} detail="6 con avance registrado" />
+        <StatCard eyebrow="Paquetes" value={`${workPackages.length}`} detail={`${paquetesConAvance(workPackages)} con avance registrado`} />
         <StatCard eyebrow="Camino crítico" value={`${workPackages.filter((item) => item.critical).length} paquetes`} detail="Marcados como críticos en el MPP" tone="warn" />
       </section>
       <section className="panel schedule-card">
@@ -3980,6 +3990,7 @@ function Planning() {
           <div>
             <span className="section-kicker">CRONOGRAMA MAESTRO</span>
             <h3>Paquetes y desviaciones de fin</h3>
+            <p className="quality-note">{alcanceDisciplinasPlanificacion(projectSnapshot.masterPlanBuildingCount)}</p>
           </div>
           <span className="data-note">MPP · guardado 14/07/2026</span>
         </div>
@@ -4103,7 +4114,7 @@ function UnitDetailPanel({
           ))
         )}
       </section>
-      <p className="unit-live-note">Responsables, disciplinas e incidencias se actualizan desde el mismo modelo vivo que gobierna el porcentaje y el color del plano.</p>
+      <p className="unit-live-note">{NOTA_AVANCE_CONJUNTO_APARTAMENTOS}</p>
     </aside>
   );
 }
@@ -4158,6 +4169,7 @@ function BuildingsView({
         </div>
         <p className="section-intro">
           El porcentaje del edificio procede de la fuente vigente de avance; la cubicación tiene prioridad para el mismo corte.
+          {NOTA_AVANCE_CONJUNTO_APARTAMENTOS}
           Pulsa un apartamento para abrir su ficha y consultar los datos ya disponibles.
         </p>
         <div className="building-apartment-summary">
@@ -4217,7 +4229,7 @@ function BuildingsView({
       </section>
       <section className="report-grid">
         <article className="panel">
-          <div className="panel-heading"><div><span className="section-kicker">CONJUNTO DE 26 EDIFICIOS</span><h3>Avance por disciplina</h3></div></div>
+          <div className="panel-heading"><div><span className="section-kicker">EDIFICIOS EMPEZADOS</span><h3>Avance por disciplina</h3><p className="quality-note">{alcanceDisciplinasEdificios(buildings.filter((building) => building.progress > 0).length, projectSnapshot.masterPlanBuildingCount)}</p></div></div>
           <div className="rank-list compact">
             {constructionDisciplines.map((item) => (
               <button
@@ -4228,7 +4240,7 @@ function BuildingsView({
                   id: `discipline-${item.name}`,
                   kicker: "DISCIPLINA DEL CONJUNTO",
                   title: item.name,
-                  summary: "Avance consolidado de la disciplina en los 26 edificios integrados.",
+                  summary: alcanceDisciplinasEdificios(buildings.filter((building) => building.progress > 0).length, projectSnapshot.masterPlanBuildingCount),
                   status: "live",
                   metrics: [{ label: "Avance reportado", value: `${number.format(item.progress)}%` }],
                   sourceIds: ["source-june-works", "source-mpp"],
@@ -4288,12 +4300,12 @@ function HousingView() {
     <div className="view-stack">
       <section className="data-view-intro">
         <div><span className="section-kicker">{totalUnits} FICHAS VIVAS</span><h2>Apartamentos individuales</h2></div>
-        <p>Cada apartamento se crea o actualiza desde el modelo vivo. Su porcentaje determina automáticamente el estado y el color, salvo que exista un bloqueo explícito.</p>
+        <p>{NOTA_AVANCE_CONJUNTO_APARTAMENTOS} Su porcentaje determina automáticamente el estado y el color, salvo que exista un bloqueo explícito.</p>
       </section>
       <section className="stat-grid wide">
         <StatCard eyebrow="Apartamentos integrados" value={`${totalUnits}`} detail={`${unitsPerBuilding} de media por edificio`} />
         <StatCard eyebrow="Edificios relacionados" value={`${buildings.length}`} detail="Inventario generado desde datos vivos" />
-        <StatCard eyebrow="Dato disponible" value="Superestructura" detail="Avance y estado por apartamento" tone="good" />
+        <StatCard eyebrow="Dato disponible" value="Avance del conjunto" detail="El del edificio, sin diferenciación individual" tone="good" />
         <StatCard eyebrow="Próxima ampliación" value="5 áreas" detail="Instalaciones, acabados, incidencias y más" />
       </section>
       <section className="panel housing-explorer">
@@ -4614,7 +4626,7 @@ function UrbanismView() {
       </section>
       <section className="stat-grid wide">
         <StatCard eyebrow="Medición físico-financiera" value={`${number.format(projectSnapshot.urbanismProgress)}%`} detail={`Plan ${number.format(projectSnapshot.urbanismPlanned)}% · Excel`} tone="good" />
-        <StatCard eyebrow="Actividades terminadas" value="4%" detail="16 de 315 · informe de obra" tone="warn" />
+        <StatCard eyebrow="Actividades terminadas" value={`${number.format(porcentajeTerminadas(16, 315) ?? 0)}%`} detail="16 de 315 · informe de obra · conteo de actividades, no avance ponderado" tone="warn" />
         <StatCard eyebrow="Mayor avance" value={`${number.format(topReportArea.progress)}%`} detail={topReportArea.name} />
         <StatCard eyebrow="Arranques demorados" value={`${delayedUrbanismStarts.length}`} detail="10 a 70 días de retraso" tone="danger" />
       </section>
@@ -4634,7 +4646,7 @@ function UrbanismView() {
           <span className="section-kicker">ESPECIALIDAD SELECCIONADA</span>
           <h3>{selectedReportArea.name}</h3>
           <strong>{number.format(selectedReportArea.progress)}%</strong>
-          <p>Progreso de actividades reportado en el informe de obra. Es distinto del indicador físico-financiero consolidado de 18,28%.</p>
+          <p>Progreso de actividades de esta especialidad, reportado en el informe de obra. El indicador físico-financiero consolidado de urbanismo es el KPI de arriba ({number.format(projectSnapshot.urbanismProgress)}%): otro alcance —consolidado ponderado de todo el urbanismo— y por eso no tiene que coincidir con cada especialidad ni con el conteo de actividades terminadas.</p>
           <div className="delay-preview">
             <span>Mayor demora de inicio<strong>70 días</strong></span>
             <span>Última demora registrada<strong>10 días</strong></span>
@@ -4684,6 +4696,7 @@ function ControlView({ currency, canAccessFinance }: { currency: CurrencyCode; c
   // el último archivo que subió es el que manda (ver lib/safety-source.ts).
   const safetySource = describeSafetySource(provenance.safetyMetrics);
   const accidents = safetyMetrics.find((metric) => /accidente/i.test(metric.label))?.value;
+  const saltosHoras = saltosUnidadHorasSeguridad(safetyWeeklySeries);
   return (
     <div className="view-stack">
       <section className="data-view-intro">
@@ -4710,6 +4723,12 @@ function ControlView({ currency, canAccessFinance }: { currency: CurrencyCode; c
           <p className="governance-note safety-source-note" data-safety-source>
             {safetySource.sentence}
           </p>
+          {saltosHoras.map((salto) => (
+            <div className="callout warn" key={salto.semana} data-incidencia-horas-seguridad>
+              <strong>Incidencia de datos: salto de unidad en horas-persona</strong>
+              <p>La serie pasa de {number.format(salto.anterior)} horas semanales a {number.format(salto.actual)} en {salto.semana} (×{number.format(salto.factor)}). Parece un cambio de unidad —horas por persona frente a horas-persona del conjunto—, no un crecimiento real. La cifra se muestra tal como viene de la fuente, sin corregirla, hasta que el reporte declare la unidad de cada semana.</p>
+            </div>
+          ))}
           <section className="safety-grid">
             {safetyMetrics.map((metric) => (
               <button
@@ -5451,6 +5470,17 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
   const financePeriodLabel = latestFinanceCutoffMatch
     ? `${uploadArchiveMonthNames[Number(latestFinanceCutoffMatch[2]) - 1]?.toUpperCase() ?? juneReport.published} ${latestFinanceCutoffMatch[1]}`
     : juneReport.published.toUpperCase();
+  // Comprometido/disponible: no hay fuente que separe lo contratado u
+  // ordenado aún no ejecutado ni en CxP, así que el disponible no se puede
+  // calcular sin inventar el comprometido ni restar dos veces CxP/anticipos.
+  const financeCutoff = latestFinanceEvent?.area === "finanzas" ? latestFinanceEvent.cutoff : null;
+  const disponibleFinanzas = kpiDisponibleFinanzas({
+    presupuesto: { valor: juneReport.finance.budgetDop, corte: financeCutoff },
+    ejecutado: { valor: juneReport.finance.executedDop, corte: financeCutoff },
+    comprometido: { valor: null, corte: null },
+    cxp: { valor: juneReport.finance.cxpDop, corte: financeCutoff },
+    anticipos: { valor: juneReport.finance.advancesPendingDop, corte: financeCutoff },
+  });
   const fiduciaryCutoffLabel = /^\d{4}-\d{2}-\d{2}$/.test(fiduciaryStatementSummary.cutoff)
     ? formatReportDate(fiduciaryStatementSummary.cutoff)
     : fiduciaryStatementSummary.cutoff;
@@ -5465,7 +5495,24 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
         <StatCard eyebrow="Coste acumulado" value={rdMillions(juneReport.finance.executedDop)} detail={`${rdMillions(juneReport.finance.juneExecutedDop)} en el último periodo`} />
         <StatCard eyebrow="Cuentas por pagar" value={rdMillions(juneReport.finance.cxpDop)} detail={`${number.format(cxpAging.find((item) => item.name === "Corriente")?.percent ?? 0)}% corriente`} tone="warn" />
         <StatCard eyebrow="Caja proyectada · dic" value={rdMillions(juneReport.finance.projectedCashDecemberDop)} detail="Requiere materializar financiación" tone="danger" />
+        <StatCard
+          eyebrow="Comprometido"
+          value="No disponible"
+          detail="Ninguna fuente separa lo contratado u ordenado aún no ejecutado ni en CxP"
+          tone="warn"
+        />
+        <StatCard
+          eyebrow="Disponible"
+          value={disponibleFinanzas.disponible === null ? "No disponible" : rdMillions(disponibleFinanzas.disponible)}
+          detail={disponibleFinanzas.disponible === null
+            ? "Presupuesto − ejecutado − comprometido − CxP − anticipos: falta el comprometido, no se inventa un cero"
+            : `Corte ${disponibleFinanzas.corte}`}
+          tone="warn"
+        />
       </section>
+      <p className="quality-note">
+        Componentes del disponible{financeCutoff ? ` · corte ${financeCutoff}` : ` · corte consolidado ${juneReport.cutoff}`}: presupuesto {rdMillions(juneReport.finance.budgetDop)}, ejecutado {rdMillions(juneReport.finance.executedDop)}, cuentas por pagar {rdMillions(juneReport.finance.cxpDop)} y anticipos pendientes {rdMillions(juneReport.finance.advancesPendingDop)}. «Por ejecutar» (presupuesto − ejecutado) no es el disponible: no resta compromisos, CxP ni anticipos.
+      </p>
       <section className="report-tabs finance-tabs">
         {[
           { id: "flujo", label: "Flujo de caja", detail: "Jul–Dic 2026" },
@@ -5650,6 +5697,28 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
                 ))}
               </div>
             </div>
+            {(() => {
+              const discrepancia = discrepanciaPresupuestoTipoA({
+                actualizadoComparativo: typeABudgetSummary.updatedPerBuildingDop,
+                actualizadoDesviacion: juneDeviationSummary.updatedPerBuildingDop,
+                variacionPorEdificio: juneDeviationSummary.differencePerBuildingDop,
+                impactoPonderado: juneDeviationSummary.weightedProjectImpactDop,
+              });
+              if (!discrepancia.discrepa && !discrepancia.signoPonderadoContrario) return null;
+              return (
+                <div className="callout warn" data-discrepancia-tipo-a>
+                  <strong>Discrepancia entre documentos del presupuesto tipo A</strong>
+                  <p>
+                    El comparativo de presupuesto y la desviación mensual de abajo no dan el mismo presupuesto actualizado por edificio
+                    {discrepancia.diferenciaRelativaPct !== null ? ` (diferencia relativa del ${number.format(discrepancia.diferenciaRelativaPct)} %)` : ""}:
+                    son dos documentos distintos y cada bloque muestra el suyo, sin unificarlos a mano.
+                    {discrepancia.signoPonderadoContrario
+                      ? " El impacto ponderado del proyecto tiene signo contrario a la variación por edificio porque pondera cada partida por los edificios a los que se aplica —las partidas con ahorro se aplican a más edificios que las de sobrecoste—, no porque la variación por edificio sea negativa."
+                      : ""}
+                  </p>
+                </div>
+              );
+            })()}
             <p className="quality-note">Las {typeABudgetSummary.lineItemCount} partidas y sus análisis de precio unitario permanecen en el archivo original. Las fichas con sufijos (2) y (3) no se descartan: algunas son revisiones históricas con valores diferentes.</p>
           </article>
 

@@ -209,6 +209,13 @@ export function buildControlRoomBaseline(
       // true si ese ejecutado es la estimación provisional con la cubicación.
       curveActualProvisional: lastActual?.actualProvisional === true,
       curveCutoffLabel: lastActual?.month ?? "",
+      // Serie completa para las identidades de coherencia (monotonía y
+      // rango); las etiquetas reales son «oct», «nov», «ene 27»…
+      curveSeries: currentPlan.map((point) => ({
+        month: point.month,
+        actual: point.actual,
+        planned: currentPlannedProgress(point),
+      })),
       baselineFinish: currentProject.baselineFinish,
       forecastFinish: currentProject.forecastFinish,
       forecastDeviationDays: currentProject.deviationDays,
