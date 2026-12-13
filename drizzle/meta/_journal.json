@@ -225,6 +225,13 @@
       "when": 1797187400254,
       "tag": "0031_cola_durable_outbox",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797188116103,
+      "tag": "0032_auto_publish_expediente",
+      "breakpoints": true
     }
   ]
 }

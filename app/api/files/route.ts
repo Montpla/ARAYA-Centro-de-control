@@ -1061,6 +1061,8 @@ export async function POST(request: Request) {
   // Una carga normal publica por defecto. `false` sólo existe para pruebas o
   // mantenimiento explícito; así una cámara, un token de obra o un formulario
   // mínimo no dejan el expediente a medias por omitir este campo técnico.
+  // El valor se persiste en el expediente (auto_publish): la cola durable lo
+  // lee de ahí y nunca publica un contraste en revisión manual deliberada.
   const automaticPublicationRequested = formData.get("autoPublish") !== "false";
   // Un reproceso es una repetición pedida a propósito: vuelve a pasar por la
   // ingesta actual un expediente que ya se archivó (y quizá ya se publicó), para
@@ -1226,6 +1228,9 @@ export async function POST(request: Request) {
         processingStage: "extraccion_en_curso",
         processingProgress: Math.max(45, duplicate.processingProgress),
         processingSummary: "Reprocesamiento idempotente del expediente ya archivado.",
+        // El reproceso manda: se persiste lo que pide esta petición (la
+        // cola envía el valor ya guardado, así que no se pisa a sí misma).
+        autoPublish: automaticPublicationRequested,
         updatedAt: leaseAt,
       })
       .where(and(
@@ -1320,6 +1325,7 @@ export async function POST(request: Request) {
           ? `${analysis.summary} Original archivado; ${deferProcessingRequested ? "procesamiento en segundo plano preparado" : "interpretación en curso"}.`
           : "Original recibido. Requiere asignación de área antes de normalizar sus datos.",
         requiresReview: true,
+        autoPublish: automaticPublicationRequested,
         projectId: "araya",
         // A row exists before the potentially slow Office/PDF/image analysis
         // completes. Keep that provisional record fail-closed at every reader.

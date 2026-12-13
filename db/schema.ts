@@ -180,6 +180,10 @@ export const uploadedFiles = sqliteTable(
     nextRetryAt: text("next_retry_at").notNull().default(""),
     lastProcessingError: text("last_processing_error").notNull().default(""),
     requiresReview: integer("requires_review", { mode: "boolean" }).notNull().default(true),
+    // Publicación automática pedida al subir (autoPublish). Se persiste para
+    // que la cola durable respete la revisión manual deliberada
+    // (autoPublish=false): el barrido no publica un contraste con 0.
+    autoPublish: integer("auto_publish", { mode: "boolean" }).notNull().default(true),
     projectId: text("project_id").notNull().default("araya"),
     documentType: text("document_type").notNull().default("documento_general"),
     detectedPeriod: text("detected_period").notNull().default(""),

@@ -75,7 +75,7 @@ test("reclamo: pendiente sí, reintento vencido sí, lease vivo no, lease caduca
 
 test("salida automática: contraste y observado dejan de ser estados sin salida", () => {
   const ahora = new Date("2026-12-13T12:00:00.000Z");
-  const comun = { status: "pendiente_revision", retryWorthy: null, updatedAt: "2026-12-13T11:00:00.000Z", ahora };
+  const comun = { status: "pendiente_revision", retryWorthy: null, autoPublish: true, updatedAt: "2026-12-13T11:00:00.000Z", ahora };
   assert.equal(salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 0 }).accion, "encolar");
   assert.equal(salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 2 }).accion, "esperar_persona");
   assert.equal(salidaAutomatica({ ...comun, processingStage: "observado", status: "observado", discrepancyCount: 0, retryWorthy: true }).accion, "encolar");
@@ -88,6 +88,30 @@ test("salida automática: contraste y observado dejan de ser estados sin salida"
     updatedAt: "2026-12-13T11:59:00.000Z",
   }).accion, "ninguna");
   assert.equal(salidaAutomatica({ ...comun, processingStage: "sincronizado", discrepancyCount: 0 }).accion, "ninguna");
+});
+
+test("salida automática: contraste en revisión manual (autoPublish=false) espera a una persona", () => {
+  const ahora = new Date("2026-12-13T12:00:00.000Z");
+  const comun = { status: "pendiente_revision", retryWorthy: null, updatedAt: "2026-12-13T11:00:00.000Z", ahora };
+  // Sin discrepancias pero con revisión manual deliberada: NO se encola.
+  const manual = salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 0, autoPublish: false });
+  assert.equal(manual.accion, "esperar_persona");
+  assert.match(manual.motivo, /revisión manual deliberada \(autoPublish=false\)/);
+  // Con publicación automática pedida y sin discrepancias: se encola.
+  assert.equal(
+    salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 0, autoPublish: true }).accion,
+    "encolar",
+  );
+  // autoPublish=false no bloquea la extracción ni el reintento transitorio:
+  // el reproceso viaja con «false» y vuelve a contraste sin publicar.
+  assert.equal(
+    salidaAutomatica({ ...comun, processingStage: "recibido", discrepancyCount: 0, autoPublish: false }).accion,
+    "encolar",
+  );
+  assert.equal(
+    salidaAutomatica({ ...comun, processingStage: "observado", status: "observado", discrepancyCount: 0, retryWorthy: true, autoPublish: false }).accion,
+    "encolar",
+  );
 });
 
 test("interruptor apagado por defecto y migración por tipo de archivo", () => {
@@ -146,4 +170,82 @@ test("contrato de la fase: interruptor apagado en wrangler y consumer declarado 
   assert.match(migracion, /CREATE TABLE `file_processing_jobs`/);
   assert.match(migracion, /file_processing_jobs_vivo_idx/);
   assert.doesNotMatch(migracion, /DROP|DELETE FROM|UPDATE /);
+});
+
+test("migración 0032: auto_publish aditiva, con snapshot y journal en cadena", async () => {
+  const migracion = await readFile(
+    new URL("../drizzle/0032_auto_publish_expediente.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    migracion,
+    /ALTER TABLE `uploaded_files` ADD `auto_publish` integer DEFAULT 1 NOT NULL;/,
+  );
+  // Solo aditiva: ni borra tablas ni reescribe datos existentes. En
+  // particular no arrastra el DROP de weekly_summary_snapshots que
+  // drizzle-kit propone por deriva previa entre esquema y snapshot.
+  assert.doesNotMatch(migracion, /DROP|DELETE FROM|UPDATE /);
+  assert.equal(migracion.trim().split("\n").length, 1);
+
+  const journal = JSON.parse(
+    await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"),
+  );
+  const ultima = journal.entries.at(-1);
+  assert.equal(ultima.idx, 32);
+  assert.equal(ultima.tag, "0032_auto_publish_expediente");
+
+  const snapshot = JSON.parse(
+    await readFile(new URL("../drizzle/meta/0032_snapshot.json", import.meta.url), "utf8"),
+  );
+  const anterior = JSON.parse(
+    await readFile(new URL("../drizzle/meta/0031_snapshot.json", import.meta.url), "utf8"),
+  );
+  assert.equal(snapshot.prevId, anterior.id);
+  assert.deepEqual(snapshot.tables.uploaded_files.columns.auto_publish, {
+    name: "auto_publish",
+    type: "integer",
+    primaryKey: false,
+    notNull: true,
+    autoincrement: false,
+    default: true,
+  });
+  // La tabla que la migración no toca sigue en el snapshot.
+  assert.ok(snapshot.tables.weekly_summary_snapshots);
+
+  const esquema = await readFile(new URL("../db/schema.ts", import.meta.url), "utf8");
+  assert.match(
+    esquema,
+    /autoPublish: integer\("auto_publish", \{ mode: "boolean" \}\)\.notNull\(\)\.default\(true\)/,
+  );
+});
+
+test("contrato autoPublish: se persiste al subir y la cola lee el valor guardado", async () => {
+  const rutaArchivos = await readFile(
+    new URL("../app/api/files/route.ts", import.meta.url),
+    "utf8",
+  );
+  // Insert del expediente nuevo y reclamo de reproceso: ambos persisten lo
+  // que pide la petición.
+  const persistencias = rutaArchivos.match(/autoPublish: automaticPublicationRequested/g) ?? [];
+  assert.ok(persistencias.length >= 2, `persistencias de autoPublish: ${persistencias.length}`);
+
+  const consumidor = await readFile(
+    new URL("../lib/cola-durable-run.ts", import.meta.url),
+    "utf8",
+  );
+  // procesarTrabajo envía el valor persistido, nunca un «true» fijo.
+  assert.match(consumidor, /form\.set\("autoPublish", String\(archivo\.autoPublish\)\)/);
+  assert.doesNotMatch(consumidor, /form\.set\("autoPublish", "true"\)/);
+  // El barrido pasa el valor persistido a salidaAutomatica.
+  assert.match(consumidor, /autoPublish: fila\.autoPublish/);
+
+  const revision = await readFile(
+    new URL("../app/api/files/review/route.ts", import.meta.url),
+    "utf8",
+  );
+  // prepare deja el expediente en contraste con auto_publish = 0.
+  assert.match(revision, /requires_review = 1, auto_publish = 0, updated_at = \?/);
+  // observe/reopen ponen 0; reject conserva el valor previo.
+  assert.match(revision, /requires_review = \?, auto_publish = \?, review_status = \?/);
+  assert.match(revision, /rejected \? \(file\.autoPublish \? 1 : 0\) : 0/);
 });

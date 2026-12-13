@@ -147,11 +147,12 @@ export function leaseHasta(ahora: Date = new Date()): string {
  * Salida automática de los estados del expediente que antes no la tenían.
  *
  * - «contraste»: hay propuestas extraídas esperando publicación/revisión.
- *   Si la publicación automática estaba pedida y no hay discrepancias que
- *   exijan ojo humano, la salida es encolar el procesado (que publica por
- *   el circuito de siempre); con discrepancias, la salida es la revisión
- *   humana y NO se encola nada: el expediente espera a una persona, no a
- *   un reintento.
+ *   Si la publicación automática estaba pedida (autoPublish persistido en
+ *   el expediente) y no hay discrepancias que exijan ojo humano, la salida
+ *   es encolar el procesado (que publica por el circuito de siempre); con
+ *   autoPublish=false la revisión manual es deliberada y con discrepancias
+ *   también manda el ojo humano: en ambos casos NO se encola nada, el
+ *   expediente espera a una persona, no a un reintento.
  * - «observado»: el intento terminó con rechazo. Solo se reencola si el
  *   recibo marcó el fallo como reintentable (transitorio/CAS); un rechazo
  *   determinista queda observado con su motivo, sin bucle.
@@ -167,11 +168,19 @@ export function salidaAutomatica(input: {
   status: string;
   discrepancyCount: number;
   retryWorthy: boolean | null;
+  /** Publicación automática persistida en el expediente (auto_publish). */
+  autoPublish: boolean;
   updatedAt: string;
   ahora?: Date;
 }): SalidaAutomatica {
   const ahora = input.ahora ?? new Date();
   if (input.processingStage === "contraste") {
+    if (!input.autoPublish) {
+      return {
+        accion: "esperar_persona",
+        motivo: "Contraste en revisión manual deliberada (autoPublish=false): espera a una persona, la cola no lo publica.",
+      };
+    }
     if (input.discrepancyCount > 0) {
       return {
         accion: "esperar_persona",

@@ -248,7 +248,10 @@ export async function procesarTrabajo(jobId: string): Promise<"completado" | "re
   form.set("description", archivo.description);
   form.set("declaredCutoff", archivo.declaredCutoff);
   form.set("sourceCurrency", archivo.sourceCurrency);
-  form.set("autoPublish", "true");
+  // El valor persistido en el expediente, nunca un «true» fijo: un
+  // expediente en revisión manual deliberada (autoPublish=false) se
+  // reprocesa sin publicar y vuelve a contraste a esperar a una persona.
+  form.set("autoPublish", String(archivo.autoPublish));
   const self = entorno().SELF as SelfBinding | undefined;
   const latidos = setInterval(() => { void latido(trabajo.id, dueno); }, 60_000);
   try {
@@ -364,8 +367,9 @@ export async function drenarColaDurable(maxTrabajos = 20): Promise<number> {
 
 /**
  * Barrido de expedientes atascados con salida automática (contraste sin
- * discrepancias, observado transitorio, recibido/extracción con lease
- * caducado): los encola en el outbox. Paginación completa por cursor
+ * discrepancias y con publicación automática pedida, observado
+ * transitorio, recibido/extracción con lease caducado): los encola en el
+ * outbox. Paginación completa por cursor
  * sobre uploaded_files, en páginas de 200 hasta agotar, con techo por
  * pasada para no monopolizar el cron.
  */
@@ -413,6 +417,9 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
         status: fila.status,
         discrepancyCount: fila.discrepancyCount,
         retryWorthy,
+        // Fila completa (select() sin lista): auto_publish viene incluido.
+        // Un contraste en revisión manual deliberada no se encola.
+        autoPublish: fila.autoPublish,
         updatedAt: fila.updatedAt,
       });
       if (salida.accion !== "encolar") continue;

@@ -20,7 +20,9 @@ disparos a GitHub) y nada cambia en producción.
    8 intentos) y motivo visible. Rechazo determinista: `fallido` con
    motivo, sin bucle. Lease caducado: otro consumidor puede reclamar.
 5. El cron barre además expedientes atascados con salida automática
-   (contraste sin discrepancias, observado transitorio, recibido o
+   (contraste sin discrepancias y con publicación automática pedida
+   —`auto_publish` persistido; la revisión manual deliberada espera a una
+   persona—, observado transitorio, recibido o
    extracción con lease caducado), paginando el registro completo.
 6. Las conversiones pesadas (`.mpp`, `.dwg`, `.xls`, PDF grande) siguen en
    GitHub Actions; la cola no las toca.
