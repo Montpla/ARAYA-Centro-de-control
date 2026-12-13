@@ -264,9 +264,9 @@ test("limpieza: caducadas sin confirmar y rechazadas sin borrar; confirmadas jam
     { ...base, status: "confirmada" }, new Date("2026-12-14T12:00:00Z")), false);
 });
 
-test("contrato: interruptor apagado y bucket propio en producción y staging", async () => {
+test("contrato: subida directa encendida en producción, apagada en staging, bucket propio", async () => {
   const deploy = JSON.parse(await readFile(new URL("wrangler.deploy.jsonc", RAIZ), "utf8"));
-  assert.equal(deploy.vars.SUBIDA_DIRECTA_R2, "0");
+  assert.equal(deploy.vars.SUBIDA_DIRECTA_R2, "1");
   assert.equal(
     deploy.vars.R2_BUCKET_NAME,
     deploy.r2_buckets.find((bucket) => bucket.binding === "FILES").bucket_name,
