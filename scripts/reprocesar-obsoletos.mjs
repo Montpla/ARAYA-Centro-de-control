@@ -4,6 +4,7 @@
 // reconoce por SHA-256, reclama la misma fila y publica sólo cambios válidos.
 
 import { readFile } from "node:fs/promises";
+import { listarTodosLosArchivos } from "./listar-archivos.mjs";
 
 const PRODUCTION_URL = process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
@@ -40,12 +41,11 @@ if (!cookieMatch) {
 }
 const Cookie = `araya_session=${cookieMatch[1]}`;
 
-const response = await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } });
-if (!response.ok) {
-  console.error(`✖ No se pudo consultar el registro (${response.status}).`);
-  process.exit(1);
-}
-const { files = [] } = await response.json();
+const files = await listarTodosLosArchivos({ baseUrl: PRODUCTION_URL, cookie: Cookie })
+  .catch((error) => {
+    console.error(`✖ ${error.message}`);
+    process.exit(1);
+  });
 const now = Date.now();
 const technicalRetryCandidate = (file) => {
   if (file.publicationRevision !== null && file.publicationRevision !== undefined) return false;

@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  MAX_INTENTOS_COLA,
+  claveIdempotencia,
+  colaDurableActiva,
+  decidirTrasFallo,
+  esConflictoCas,
+  esConversionPesada,
+  esEstadoFinal,
+  esTransicionValida,
+  esperaReintentoMs,
+  leaseHasta,
+  puedeReclamarse,
+  salidaAutomatica,
+  tipoEnColaDurable,
+  TRANSICIONES,
+} from "../lib/cola-durable.ts";
+import { listarTodosLosArchivos } from "../scripts/listar-archivos.mjs";
+
+test("toda transición declarada es válida y los finales no tienen salida", () => {
+  for (const [desde, destinos] of Object.entries(TRANSICIONES)) {
+    for (const hasta of destinos) assert.ok(esTransicionValida(desde, hasta), `${desde}->${hasta}`);
+    if (esEstadoFinal(desde)) assert.equal(destinos.length, 0);
+    else assert.ok(destinos.length > 0, `${desde} debe tener salida`);
+  }
+  assert.equal(esTransicionValida("completado", "pendiente"), false);
+  assert.equal(esTransicionValida("pendiente", "completado"), false);
+});
+
+test("backoff exponencial con techo de una hora", () => {
+  assert.equal(esperaReintentoMs(1), 30_000);
+  assert.equal(esperaReintentoMs(2), 60_000);
+  assert.equal(esperaReintentoMs(3), 120_000);
+  assert.equal(esperaReintentoMs(20), 60 * 60 * 1_000);
+});
+
+test("fallo transitorio reintenta con hora; determinista y presupuesto agotado fallan con motivo", () => {
+  const ahora = new Date("2026-12-13T10:00:00.000Z");
+  const reintento = decidirTrasFallo({ intentos: 1, motivo: "D1 ocupado", transitorio: true, ahora });
+  assert.equal(reintento.estado, "reintentando");
+  assert.equal(reintento.proximoIntentoEn, "2026-12-13T10:00:30.000Z");
+
+  const determinista = decidirTrasFallo({ intentos: 1, motivo: "Contrato rechazado", transitorio: false, ahora });
+  assert.equal(determinista.estado, "fallido");
+  assert.match(determinista.motivo, /Contrato/);
+
+  const agotado = decidirTrasFallo({
+    intentos: MAX_INTENTOS_COLA,
+    motivo: "timeout",
+    transitorio: true,
+    ahora,
+  });
+  assert.equal(agotado.estado, "fallido");
+  assert.match(agotado.motivo, /Sin presupuesto/);
+});
+
+test("el conflicto CAS es transitorio", () => {
+  assert.ok(esConflictoCas("CONFLICT: el expediente cambió durante la extracción."));
+  assert.ok(!esConflictoCas("La publicación no coincide con el contrato"));
+});
+
+test("reclamo: pendiente sí, reintento vencido sí, lease vivo no, lease caducado sí, final no", () => {
+  const ahora = new Date("2026-12-13T10:00:00.000Z");
+  const base = { proximoIntentoEn: "", leaseDueno: "", leaseExpiraEn: "" };
+  assert.ok(puedeReclamarse({ ...base, estado: "pendiente" }, ahora));
+  assert.ok(puedeReclamarse({ ...base, estado: "reintentando", proximoIntentoEn: "2026-12-13T09:59:00.000Z" }, ahora));
+  assert.ok(!puedeReclamarse({ ...base, estado: "reintentando", proximoIntentoEn: "2026-12-13T10:30:00.000Z" }, ahora));
+  assert.ok(!puedeReclamarse({ ...base, estado: "en_curso", leaseExpiraEn: leaseHasta(ahora) }, ahora));
+  assert.ok(puedeReclamarse({ ...base, estado: "en_curso", leaseExpiraEn: "2026-12-13T09:00:00.000Z" }, ahora));
+  assert.ok(!puedeReclamarse({ ...base, estado: "completado" }, ahora));
+  assert.ok(!puedeReclamarse({ ...base, estado: "fallido" }, ahora));
+});
+
+test("salida automática: contraste y observado dejan de ser estados sin salida", () => {
+  const ahora = new Date("2026-12-13T12:00:00.000Z");
+  const comun = { status: "pendiente_revision", retryWorthy: null, updatedAt: "2026-12-13T11:00:00.000Z", ahora };
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 0 }).accion, "encolar");
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "contraste", discrepancyCount: 2 }).accion, "esperar_persona");
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "observado", status: "observado", discrepancyCount: 0, retryWorthy: true }).accion, "encolar");
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "observado", status: "observado", discrepancyCount: 0, retryWorthy: false }).accion, "esperar_persona");
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "recibido", discrepancyCount: 0 }).accion, "encolar");
+  assert.equal(salidaAutomatica({
+    ...comun,
+    processingStage: "extraccion_en_curso",
+    discrepancyCount: 0,
+    updatedAt: "2026-12-13T11:59:00.000Z",
+  }).accion, "ninguna");
+  assert.equal(salidaAutomatica({ ...comun, processingStage: "sincronizado", discrepancyCount: 0 }).accion, "ninguna");
+});
+
+test("interruptor apagado por defecto y migración por tipo de archivo", () => {
+  assert.equal(colaDurableActiva({}), false);
+  assert.equal(colaDurableActiva({ COLA_DURABLE: "0" }), false);
+  assert.equal(tipoEnColaDurable({ COLA_DURABLE: "0" }, "csv"), false);
+  assert.equal(tipoEnColaDurable({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "csv,xlsx" }, "csv"), true);
+  assert.equal(tipoEnColaDurable({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "csv,xlsx" }, "pdf"), false);
+  assert.equal(tipoEnColaDurable({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "" }, "pdf"), true);
+});
+
+test("las conversiones pesadas siguen en GitHub", () => {
+  assert.ok(esConversionPesada("mpp", 10, 15_000_000));
+  assert.ok(esConversionPesada("dwg", 10, 15_000_000));
+  assert.ok(esConversionPesada("xls", 10, 15_000_000));
+  assert.ok(esConversionPesada("pdf", 20_000_000, 15_000_000));
+  assert.ok(!esConversionPesada("pdf", 1_000, 15_000_000));
+  assert.ok(!esConversionPesada("xlsx", 20_000_000, 15_000_000));
+});
+
+test("clave de idempotencia estable por expediente", () => {
+  assert.equal(claveIdempotencia("abc"), "procesar_archivo:abc");
+});
+
+test("listado completo: sigue el cursor más allá de los 200 recientes", async () => {
+  const paginas = [
+    { files: [{ id: "1" }, { id: "2" }], hasMore: true, nextCursor: "c1" },
+    { files: [{ id: "3" }], hasMore: true, nextCursor: "c2" },
+    { files: [{ id: "4" }], hasMore: false, nextCursor: null },
+  ];
+  const urls = [];
+  const archivos = await listarTodosLosArchivos({
+    baseUrl: "https://ejemplo.invalid",
+    cookie: "araya_session=x",
+    fetchImpl: async (url) => {
+      urls.push(String(url));
+      return { ok: true, json: async () => paginas[urls.length - 1] };
+    },
+  });
+  assert.deepEqual(archivos.map((a) => a.id), ["1", "2", "3", "4"]);
+  assert.match(urls[1], /cursor=c1/);
+  assert.match(urls[2], /cursor=c2/);
+});
+
+test("contrato de la fase: interruptor apagado en wrangler y consumer declarado en el worker", async () => {
+  const deploy = JSON.parse(await readFile(new URL("../wrangler.deploy.jsonc", import.meta.url), "utf8"));
+  assert.equal(deploy.vars.COLA_DURABLE, "0");
+  assert.equal(deploy.queues, undefined, "la cola no se declara hasta crearla en la cuenta");
+  const worker = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
+  assert.match(worker, /async queue\(/);
+  assert.match(worker, /drenarColaDurable/);
+  const migracion = await readFile(
+    new URL("../drizzle/0031_cola_durable_outbox.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(migracion, /CREATE TABLE `file_processing_jobs`/);
+  assert.match(migracion, /file_processing_jobs_vivo_idx/);
+  assert.doesNotMatch(migracion, /DROP|DELETE FROM|UPDATE /);
+});

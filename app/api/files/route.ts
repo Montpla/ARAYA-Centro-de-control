@@ -112,6 +112,10 @@ import { blockedByHigherPrioritySource, physicalProgressSourceLabel } from "../.
 import { triggerDeferredUploadRetry } from "../../../lib/deferred-upload-retry-trigger";
 import { registrarError } from "../../../lib/registro-errores";
 import { readUploadAgentToken, resolveUploadAgentToken } from "../../../lib/upload-agent-auth";
+import { esConversionPesada, tipoEnColaDurable } from "../../../lib/cola-durable";
+import { encolarProcesado } from "../../../lib/cola-durable-run";
+import { appUsers } from "../../../db/schema";
+import { publicUser } from "../../../lib/access-control";
 import {
   proposalPointerWasCommitted,
   stagedGenerationMayBeDeleted,
@@ -970,7 +974,39 @@ export async function POST(request: Request) {
   // hacer a mano, ni se salta ninguna comprobación.
   const agentToken = readUploadAgentToken(request);
   let user: FileRegistryUser;
-  if (agentToken) {
+  // Fase 2: el consumidor de la cola durable procesa por fileId leyendo el
+  // original de R2. Su identidad es la persona que subió el expediente,
+  // acreditada con el secreto COLA_INTERNA_TOKEN del Worker (sin secreto
+  // configurado, esta rama no existe). No concede permisos nuevos: resuelve
+  // al mismo usuario y el recorrido es el de siempre.
+  const tokenCola = String((env as unknown as Record<string, unknown>).COLA_INTERNA_TOKEN ?? "");
+  const colaInterna = Boolean(tokenCola) &&
+    request.headers.get("x-araya-cola-interna") === tokenCola;
+  let colaFileId = "";
+  if (colaInterna) {
+    let formCola: FormData;
+    try {
+      formCola = await request.clone().formData();
+    } catch {
+      return Response.json({ error: "La solicitud de la cola no es válida." }, { status: 400 });
+    }
+    colaFileId = String(formCola.get("colaFileId") ?? "").trim().slice(0, 160);
+    const dbCola = getDb();
+    const [expediente] = colaFileId
+      ? await dbCola.select().from(uploadedFiles)
+          .where(and(eq(uploadedFiles.id, colaFileId), eq(uploadedFiles.deletedAt, "")))
+          .limit(1)
+      : [undefined];
+    const [dueno] = expediente
+      ? await dbCola.select().from(appUsers)
+          .where(eq(appUsers.email, expediente.uploaderEmail.trim().toLowerCase()))
+          .limit(1)
+      : [undefined];
+    if (!expediente || !dueno || !dueno.active || dueno.deletedAt) {
+      return Response.json({ error: "Expediente o responsable no válido para la cola." }, { status: 403 });
+    }
+    user = publicUser(dueno);
+  } else if (agentToken) {
     const agent = await resolveUploadAgentToken(agentToken);
     if (!agent) {
       return Response.json(
@@ -1035,7 +1071,7 @@ export async function POST(request: Request) {
   const reprocessRequested = formData.get("reprocess") === "true";
   const backgroundProcessing = request.headers.get(BACKGROUND_PROCESSING_HEADER) === "1";
   const reprocessFileId = String(formData.get("reprocessFileId") ?? "").trim().slice(0, 160);
-  if (reprocessFileId && (!reprocessRequested || user.role !== "admin")) {
+  if (reprocessFileId && (!reprocessRequested || (user.role !== "admin" && !(colaInterna && reprocessFileId === colaFileId)))) {
     return Response.json({
       error: "Sólo un administrador puede dirigir un reproceso al expediente exacto.",
     }, { status: 403 });
@@ -1448,6 +1484,33 @@ export async function POST(request: Request) {
   }
 
   if (deferProcessingRequested && !resumedRow) {
+    // Fase 2: con la cola durable encendida y este tipo migrado, el trabajo
+    // queda en el outbox de D1 y lo procesa el consumidor por fileId desde
+    // R2. Las conversiones pesadas siguen en GitHub (ramas anteriores).
+    if (tipoEnColaDurable(env as unknown as Record<string, unknown>, extension) &&
+      !esConversionPesada(extension, candidate.size, LARGE_PDF_BYTES)) {
+      await encolarProcesado({ fileId: id, enqueuedBy: user.email });
+      return Response.json({
+        processing: true,
+        file: publicFileRow(row, user),
+        receipt: {
+          outcome: "accepted",
+          area: classification.area,
+          areaLabel: initiallyProtectedUpload
+            ? "Buzón financiero protegido"
+            : areaLabels[classification.area],
+          publishedCount: 0,
+          unchangedCount: 0,
+          ignoredCount: 0,
+          warningCount: 0,
+          warnings: [],
+          newSectionCount: 0,
+          requiresAction: false,
+          nextAction: "No tienes que esperar ni volver a subirlo. Consulta «Mis cargas» para ver el resultado.",
+        },
+        message: "Archivo recibido y protegido. El análisis continúa automáticamente en segundo plano y te avisaremos al terminar.",
+      }, { status: 202 });
+    }
     scheduleBackgroundUploadProcessing({
       request,
       formData,
@@ -2801,7 +2864,7 @@ export async function POST(request: Request) {
     // de scheduleBackgroundUploadProcessing vuelve a pagar cualquier lectura
     // de IA ya hecha en este intento para llegar otra vez al mismo rechazo
     // determinista (contrato vivo, validación financiera, etc.).
-    const retryWorthy = error instanceof Error && /SQLITE_BUSY|database is locked|D1_ERROR|ETIMEDOUT|ECONNRESET|la generaci[oó]n documental cambi[oó]|publicaci[oó]n no coincide con el contrato transaccional|no respondi[oó] dentro del tiempo de espera|no se pudo conectar con la api de openai/i.test(error.message);
+    const retryWorthy = error instanceof Error && /CONFLICT:|cambió durante la extracción|SQLITE_BUSY|database is locked|D1_ERROR|ETIMEDOUT|ECONNRESET|la generaci[oó]n documental cambi[oó]|publicaci[oó]n no coincide con el contrato transaccional|no respondi[oó] dentro del tiempo de espera|no se pudo conectar con la api de openai/i.test(error.message);
     if (agentRunId) {
       await db.update(ingestionAgentRuns).set({
         templateId: matchedTemplateId,
@@ -2863,6 +2926,8 @@ export async function POST(request: Request) {
       processingStage: "observado",
       processingProgress: publicationCompleted ? 95 : 60,
       processingSummary,
+      lastProcessingError: debugDetail.slice(0, 300),
+      processingReceiptJson: JSON.stringify({ outcome: "observed", retryWorthy }),
       requiresReview: true,
       reviewStatus: "cambios_solicitados",
       // If classification never completed, the provisional document type

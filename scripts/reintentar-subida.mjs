@@ -9,6 +9,8 @@
 // subida, ver lib/deferred-upload-retry-trigger.ts). Sin FILE_ID: barre todos
 // los expedientes activos que sigan "recibidos" pasado un margen de gracia,
 // o con un lease de extracción caducado -red de seguridad del cron.
+import { listarTodosLosArchivos } from "./listar-archivos.mjs";
+
 const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
 const email = process.env.DEPLOY_VERIFY_EMAIL;
 const pin = process.env.DEPLOY_VERIFY_PIN;
@@ -35,8 +37,7 @@ if (!session) {
 }
 const Cookie = `araya_session=${session}`;
 
-const { files = [] } = await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } })
-  .then((r) => r.json());
+const files = await listarTodosLosArchivos({ baseUrl: PRODUCTION_URL, cookie: Cookie });
 const activos = files.filter((f) => !f.deletedAt);
 
 const ahora = Date.now();
