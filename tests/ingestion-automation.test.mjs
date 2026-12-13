@@ -13,7 +13,11 @@ test("Project publica la fecha ISO y la interfaz la presenta en español", async
   assert.match(projectXml, /const finIso = finMax\.match/);
   assert.match(projectXml, /value: `\$\{finIso\[1\]\}-\$\{finIso\[2\]\}-\$\{finIso\[3\]\}`/);
   assert.match(progress, /export function projectDateForDisplay/);
-  assert.match(spatial, /projectDateForDisplay\(snapshot\.forecastFinish\)/);
+  // La fecha viva se resuelve en un solo sitio, con la desviación
+  // calculada desde la base (lib/project-finish.ts).
+  assert.match(spatial, /resolveProjectFinish\(snapshot\)/);
+  assert.match(spatial, /forecastFinish: finish\.forecastFinish/);
+  assert.match(spatial, /deviationDays: finish\.deviationDays/);
 });
 
 test("MPP y DWG tienen conversión programada, idempotente y enlazada al original", async () => {

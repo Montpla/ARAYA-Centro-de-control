@@ -39,23 +39,27 @@ export function unitOverallProgress(
 ): number {
   // Media ponderada por fase de obra, no media simple: unos acabados pendientes
   // pesan más que una estructura pendiente. El reparto vive en progress-model.
-  const weighted = weightedUnitProgress(unitDisciplines(unit, constructionDisciplines));
   const aligned = unit.alignedProgress;
-  return typeof aligned === "number" && Number.isFinite(aligned) && aligned > weighted ? aligned : weighted;
+  // Una sola fuente: si el apartamento está alineado con su edificio, ese es
+  // su avance, suba o baje frente a la media de disciplinas. Antes sólo
+  // contaba al alza y un edificio podía marcar menos que sus apartamentos.
+  if (typeof aligned === "number" && Number.isFinite(aligned)) return aligned;
+  return weightedUnitProgress(unitDisciplines(unit, constructionDisciplines));
 }
 
 /**
- * Lleva el avance de los apartamentos al del edificio cuando el edificio va
- * por delante.
+ * Lleva el avance de los apartamentos al del edificio, en ambos sentidos.
  *
- * El avance del edificio lo manda la cubicación (decisión de dirección,
- * 18/11/2026), pero los apartamentos sólo tienen el avance por fase del plan
- * de Project, que va por detrás: un edificio al 79 % se pintaba con
- * apartamentos en torno al 50 %, con otro color de la misma leyenda. Se
- * escala cada apartamento en proporción, de modo que la media del edificio
- * coincide con su avance y se conserva qué apartamentos van por delante. Sólo
- * sube: si los apartamentos ya van por encima, no se toca nada. No inventa
- * disciplinas: sólo fija el avance global con el que se colorea y se cuenta.
+ * Mismo dato, mismo valor: el avance del edificio lo manda la fuente vigente
+ * (la cubicación tiene prioridad para el mismo corte) y el de cada
+ * apartamento es derivado, sin medición individual. Antes la alineación
+ * sólo subía: si las disciplinas del plan iban por delante de la
+ * cubicación, el edificio marcaba un porcentaje y sus apartamentos otro
+ * mayor en la pantalla siguiente. Ahora se escala cada apartamento en
+ * proporción —conservando qué apartamentos van por delante, si los hay— de
+ * modo que la media del edificio coincide con su avance también al bajar.
+ * Si los seis apartamentos parten del mismo valor, siguen idénticos: es el
+ * avance del conjunto, sin diferenciación individual.
  */
 export function alignUnitsWithBuildingProgress(
   building: { progress?: number | null; units?: Unit[] },
@@ -64,15 +68,14 @@ export function alignUnitsWithBuildingProgress(
   const units = building.units?.filter(Boolean) ?? [];
   for (const unit of units) delete unit.alignedProgress;
   const target = building.progress;
-  if (!units.length || typeof target !== "number" || !Number.isFinite(target) || target <= 0) return 0;
+  if (!units.length || typeof target !== "number" || !Number.isFinite(target) || target < 0 || target > 100) return 0;
   const weighted = units.map((unit) => weightedUnitProgress(unitDisciplines(unit, constructionDisciplines)));
   const average = weighted.reduce((sum, value) => sum + value, 0) / units.length;
-  if (average >= target) return 0;
+  if (Math.abs(average - target) < 0.005) return 0;
   const factor = average > 0 ? target / average : 0;
   let ajustados = 0;
   units.forEach((unit, index) => {
     const value = Math.min(100, factor ? weighted[index] * factor : target);
-    if (value <= weighted[index]) return;
     unit.alignedProgress = Math.round(value * 100) / 100;
     ajustados += 1;
   });

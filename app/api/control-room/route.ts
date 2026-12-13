@@ -3,11 +3,19 @@ import { conditionalJson } from "../../../lib/conditional-json";
 import {
   cxpAging,
   financialProjection,
+  juneDataQualityIssues,
   juneReport,
   payablesReconciliation,
   salesLocations,
   salesModels,
 } from "../../june-report-data";
+import { procurementQualityIssues } from "../../procurement-data";
+import { reprogrammedFlowQualityIssues } from "../../reprogrammed-flow-data";
+import {
+  fiduciaryBalanceSections,
+  fiduciaryStatementQualityIssues,
+  fiduciaryStatementSummary,
+} from "../../fiduciary-statements-data";
 import {
   antonelyAdvances,
   antonelyBalanceLines,
@@ -15,12 +23,12 @@ import {
   antonelyDetailTotals,
   antonelyPayableCategories,
 } from "../../antonely-finance-data";
-import { fiduciaryBalanceSections, fiduciaryStatementSummary } from "../../fiduciary-statements-data";
 import {
   liveAntonelyDetailTotals,
   liveFiduciaryStatementSummary,
   liveJuneReportFinance,
   livePayablesReconciliation,
+  liveReprogrammedFlowQualityIssues,
 } from "../../../lib/live-derivations";
 import { getDb } from "../../../db";
 import {
@@ -93,6 +101,27 @@ function visibleFileSql(financeAccess: boolean) {
         notInArray(uploadedFiles.area, financeProtectedAreaValues()),
         notInArray(uploadedFiles.documentType, financeProtectedDocumentTypeValues()),
       );
+}
+
+/**
+ * Listas de conciliaciones materializadas en vivo, las mismas que el
+ * panel compone en cliente: Sala operativa, Resumen, Finanzas y Centro
+ * de datos cuentan y listan lo mismo (lib/conciliaciones.ts).
+ */
+function liveQualityLists(values: Parameters<typeof materializeLiveRoot>[2], overallProgress: number) {
+  return {
+    june: materializeLiveRoot("juneDataQualityIssues", juneDataQualityIssues, values),
+    procurement: materializeLiveRoot("procurementQualityIssues", procurementQualityIssues, values),
+    reprogrammedFlow: liveReprogrammedFlowQualityIssues(
+      materializeLiveRoot("reprogrammedFlowQualityIssues", reprogrammedFlowQualityIssues, values),
+      overallProgress,
+    ),
+    fiduciary: materializeLiveRoot(
+      "fiduciaryStatementQualityIssues",
+      fiduciaryStatementQualityIssues,
+      values,
+    ),
+  };
 }
 
 function publicAction(
@@ -266,6 +295,7 @@ async function controlRoomPayload(auth: ControlRoomUser) {
     auth.financeAccess,
     currentProject,
     currentPlan,
+    liveQualityLists(liveValues, currentProject.overallProgress),
   );
   const normalizedFileAreas = fileAreaRows.map((row) => ({
     area: row.area,
@@ -722,6 +752,7 @@ export async function POST(request: Request) {
         antonelyDetailTotals: currentAntonelyDetailTotals,
         salesModels: currentSalesModels,
         salesLocations: currentSalesLocations,
+        qualityLists: liveQualityLists(values, currentProject.overallProgress),
       },
     );
     const [report] = await db

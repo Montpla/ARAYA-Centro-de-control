@@ -9,8 +9,8 @@ const edificios = Array.from({ length: 77 }, (_, index) => ({ name: `Edificio ${
 // Estado real de producción el 19/11/2026: todo cuadra.
 const real = {
   cutoff: "2026-10-31",
-  planning: { physicalActual: 38.01, kpiPlan: 39.8, curveActualAtCutoff: 38.01, curvePlanAtCutoff: 39.8, curveCutoffLabel: "2026-10-01" },
-  liveValues: { "projectSnapshot.overallProgress": 38.01, "urbanismAreas.0.progress": 31.89, "projectSnapshot.urbanismProgress": 31.89 },
+  planning: { physicalActual: 38.01, kpiPlan: 39.8, kpiDeviationPoints: -1.79, curveActualAtCutoff: 38.01, curvePlanAtCutoff: 39.8, curveCutoffLabel: "oct" },
+  liveValues: { "projectSnapshot.overallProgress": 38.01, "projectSnapshot.plannedProgress": 39.8, "urbanismAreas.0.progress": 31.89, "projectSnapshot.urbanismProgress": 31.89 },
   buildings: edificios,
 };
 
@@ -18,7 +18,7 @@ test("el panel de producción de hoy es coherente", () => {
   assert.deepEqual(evaluatePanelCoherence(real), []);
 });
 
-test("una Curva S que no llega al avance del resumen es una anomalía", () => {
+test("una Curva S que no llega al avance publicado es una anomalía", () => {
   const checks = evaluatePanelCoherence({ ...real, planning: { ...real.planning, curveActualAtCutoff: 32.1 } });
   assert.equal(checks[0].id, "curva_vs_resumen");
   assert.equal(checks[0].severity, "anomalia");
@@ -44,8 +44,7 @@ test("un edificio sin avance válido no se puede colorear: anomalía", () => {
 test("plan y urbanismo que no cuadran son avisos", () => {
   const checks = evaluatePanelCoherence({
     ...real,
-    planning: { ...real.planning, kpiPlan: 41 },
-    liveValues: { ...real.liveValues, "projectSnapshot.urbanismProgress": 28 },
+    liveValues: { ...real.liveValues, "projectSnapshot.plannedProgress": 41, "projectSnapshot.urbanismProgress": 28 },
   });
   assert.deepEqual(checks.map((check) => `${check.id}:${check.severity}`).sort(), ["plan_vs_curva:aviso", "urbanismo_vs_plano:aviso"]);
 });
@@ -58,4 +57,62 @@ test("la coherencia se suma al veredicto del archivo", () => {
   assert.deepEqual(merged.checks.map((check) => check.id), ["curva_vs_resumen"]);
   const pendiente = { verdict: "pendiente", checks: [], summary: "" };
   assert.equal(mergeVerificationChecks(pendiente, [{ id: "a", severity: "anomalia", detail: "x" }]).verdict, "pendiente");
+});
+
+test("curva_atrasada se dispara con etiquetas reales tipo oct/nov", () => {
+  const checks = evaluatePanelCoherence({
+    ...real,
+    cutoff: "2026-12-13",
+    planning: { ...real.planning, curveCutoffLabel: "nov" },
+  });
+  const atrasada = checks.find((check) => check.id === "curva_atrasada");
+  assert.equal(atrasada.severity, "aviso");
+  assert.match(atrasada.detail, /2026-11/);
+  const alDia = evaluatePanelCoherence({
+    ...real,
+    cutoff: "2026-12-13",
+    planning: { ...real.planning, curveCutoffLabel: "dic" },
+  });
+  assert.equal(alDia.find((check) => check.id === "curva_atrasada"), undefined);
+});
+
+test("sin claves crudas no hay chequeo tautológico derivado contra sí mismo", () => {
+  const checks = evaluatePanelCoherence({
+    cutoff: "2026-10-31",
+    planning: { physicalActual: 10, kpiPlan: 20, curveActualAtCutoff: 99, curvePlanAtCutoff: 88, curveCutoffLabel: "oct" },
+    liveValues: {},
+    buildings: edificios,
+  });
+  assert.deepEqual(checks, []);
+});
+
+test("identidades reales: desvío, monotonía, edificios empezados y apartamentos", () => {
+  const checks = evaluatePanelCoherence({
+    cutoff: "2026-12-13",
+    planning: {
+      physicalActual: 40, kpiPlan: 45, kpiDeviationPoints: 3,
+      curveActualAtCutoff: 40, curvePlanAtCutoff: 45, curveCutoffLabel: "dic",
+      curveSeries: [
+        { month: "oct", actual: 35, planned: 40 },
+        { month: "nov", actual: 34, planned: 43 },
+        { month: "dic", actual: 40, planned: 45 },
+      ],
+    },
+    liveValues: {
+      "projectSnapshot.overallProgress": 40,
+      "projectSnapshot.plannedProgress": 45,
+      "projectSnapshot.activeBuildingsProgress": 60,
+    },
+    buildings: [
+      { name: "TH-15", progress: 41.39, units: Array.from({ length: 6 }, () => ({ progress: 46.22 })) },
+      { name: "TH-12", progress: 49.48, units: Array.from({ length: 6 }, () => ({ alignedProgress: 49.48 })) },
+    ],
+  });
+  const ids = checks.map((check) => check.id);
+  assert.ok(ids.includes("desvio_identidad"), ids.join(","));
+  assert.ok(ids.includes("curva_no_monotona"), ids.join(","));
+  assert.ok(ids.includes("edificios_empezados_vs_kpi"), ids.join(","));
+  const apartamentos = checks.find((check) => check.id === "apartamentos_vs_edificio");
+  assert.match(apartamentos.detail, /TH-15/);
+  assert.doesNotMatch(apartamentos.detail, /TH-12/);
 });

@@ -9,6 +9,50 @@ Zona horaria del usuario: Europe/Madrid
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
 
+## Auditoría de datos completa, bloques 1-6 (13/12/2026, integrada para fusionar y desplegar)
+
+Bloque 1 frescura honesta (etiquetas calculadas, cinta con antigüedad,
+avisos de KPI desactualizado, agente avisa si responde de base
+integrada), bloques 4-6 valores únicos/validaciones/KPI disponible
+«no disponible» con motivo, y bloques 2-3 abajo. Integrado desde los
+PR #339, #340 y #341 en una sola rama para resolver conflictos de
+panel; esos PR quedan sustituidos por el PR integrado.
+
+## Auditoría de datos, bloques 2 y 3: fecha de fin y conciliaciones (13/12/2026)
+
+**Fecha de fin (bloque 2).** Resumen/Planificación mostraban fin
+previsto 06/07/2027 con «+3 días» frente a la base 31/05/2027 (en
+realidad +36 días naturales); Cronología y el paquete «Remates y
+limpieza» daban 07/06/2027 «+7 días». Causa: tres copias sin relación
+—la fecha viva del plan de Project, un número de días guardado a mano
+y la foto de la base integrada de julio de 2026—. Ahora
+`lib/project-finish.ts` es el único sitio que resuelve la fecha: la
+desviación se calcula siempre desde base y prevista, y Cronología y el
+paquete final («Remates y limpieza», que cierra el cronograma) se
+derivan de la fecha viva.
+**Duda que queda documentada, sin inventar:** con el código y la base
+integrada no se puede decidir si el fin real es 07/06/2027 o
+06/07/2027; parece transposición día/mes, pero consta más abajo que en
+producción (19/11/2026) el fin previsto ya era 06/07/2027, lo que
+encaja con un plan posterior que retrasa el fin un mes. Manda la fecha
+viva del MPP; si la oficina confirma otra, basta subir el MPP correcto
+y todas las pantallas seguirán a la misma fecha.
+
+**Conciliaciones unificadas (bloque 3).** Antes cada pantalla contaba
+un subconjunto: Resumen 10, Finanzas 13, Sala operativa 23
+observaciones junto a «discrepancias 0 / por validar 0» (archivos), y
+Centro de datos 23 sin lista junto a bandeja con 0 archivos
+observados. Ahora `lib/conciliaciones.ts` compone la única lista
+(junio + compras + flujo reprogramado + fiduciaria; sin permiso
+financiero, sin fiduciaria y con el detalle económico redactado) y la
+leen Resumen, Finanzas, Sala operativa, Centro de datos, informe y
+Agente IA, con las listas materializadas en vivo en servidor. Los
+contadores de archivos se rotulan como archivos. Ninguna conciliación
+se resolvió de fondo: siguen visibles para decisión humana. La
+auditoría nocturna ya crea incidencia por descuadres financieros
+«warning» (antes filtraba sólo «blocked» y no creaba ninguna), como
+severidad media y con la corrida en «observada» si hay incidencias.
+
 ## Plan de arreglo por fases: desplegado y encendido (13/12/2026, noche)
 
 El plan de arreglo del 13/12/2026 se fusionó y desplegó en producción

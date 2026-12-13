@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { ganttSchedules, GanttTask } from "../lib/gantt-data";
+import { incidenciasAvanceAntesDeInicio } from "../lib/auditoria-valores";
 
 const labels: Record<string, string> = { total: "Unidades del alcance", comp: "Unidades completadas", pend: "Unidades pendientes", unit: "Unidad", act: "Actividad", alc: "Alcance", dep: "Dependencias", resp: "Responsable", com: "Comentarios", repro: "Reprogramada", ajust: "Ajustada", motivo: "Motivo", exceso: "Exceso declarado", sinavance: "Sin avance", riesgo: "Riesgo", bnota: "Nota de línea base", justif: "Justificación", mat: "Materiales", wbs: "Código WBS", prop: "Propuesta", durV: "Duración vigente", atr: "Atrasada", atrP: "Atraso frente al plan", dur: "Duración", asig: "Asignación", cuad: "Cuadrillas", holgL: "Holgura al límite", holgM: "Holgura a la meta", pini: "Inicio previsto", pfin: "Fin previsto", oini: "Inicio original", ofin: "Fin original" };
 function display(value: unknown): string {
@@ -29,6 +30,15 @@ export function GanttSchedulePanel({ schedules }: { schedules: typeof ganttSched
     </div>
     {!schedule.tasks.length ? <p>El cronograma se mostrará cuando se incorpore su archivo HTML.</p> : <>
       <p className="section-intro">Fuente: {schedule.sourceName} · corte {schedule.cutoff}. El avance mostrado pertenece al alcance de cada tarea del cronograma. El avance físico certificado se consulta en el resumen del proyecto.</p>
+      {(() => {
+        const incidencias = incidenciasAvanceAntesDeInicio(schedule.tasks, schedule.cutoff);
+        if (!incidencias.length) return null;
+        return <div className="callout warn" data-incidencia-avance-antes-de-inicio>
+          <strong>Incidencia de datos: {incidencias.length} tarea(s) con avance antes de su inicio</strong>
+          <p>Estas tareas declaran avance al corte {schedule.cutoff} pero su inicio vigente es posterior. Se muestran tal como vienen del cronograma, sin corregirlas: puede ser un adelanto real mal fechado o un avance mal asignado, y lo tiene que aclarar la fuente.</p>
+          <ul>{incidencias.map((incidencia) => <li key={`${incidencia.nombre}-${incidencia.inicio}`}>{incidencia.nombre}: {new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 }).format(incidencia.avance)} % con inicio {incidencia.inicio}</li>)}</ul>
+        </div>;
+      })()}
       <p className="gantt-scope">{scope}</p>
       <div className="gantt-filters"><label>Frente o proyecto<select value={group} onChange={(event) => setGroup(event.target.value)}><option value="">Todos</option>{groups.map((item) => <option key={item}>{item}</option>)}</select></label>
         <label>Buscar tarea<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nombre u observación" /></label><span>{filtered.length} de {schedule.tasks.length} tareas</span></div>
@@ -38,7 +48,7 @@ export function GanttSchedulePanel({ schedules }: { schedules: typeof ganttSched
             <details><summary>Estado, recursos y observaciones</summary><p>{task.reportedState} {task.riskLabel && `· Riesgo ${task.riskLabel}`}</p>{task.notes && <p>{task.notes}</p>}
               <dl>{Object.entries(JSON.parse(task.originalData) as Record<string, unknown>).filter(([key, value]) => labels[key] && value !== null && value !== "").map(([key, value]) => <div key={key}><dt>{labels[key]}</dt><dd>{display(value)}</dd></div>)}</dl>
             </details>
-          </th><td>{new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 }).format(task.progress)} %</td><td>{task.plannedLabel}</td>
+          </th><td>{new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 }).format(task.progress)} %{incidenciasAvanceAntesDeInicio([task], schedule.cutoff).length ? <small className="danger-text"> · incidencia: avance antes de su inicio</small> : null}</td><td>{task.plannedLabel}</td>
           <td>{task.start || "Sin fecha"}<br />{task.finish || "Sin fecha"}</td><td>{task.baselineStart || "Sin fecha"}<br />{task.baselineFinish || "Sin fecha"}</td>
           <td><div className="gantt-track" aria-label={`${task.name}: ${task.start || "sin inicio"} a ${task.finish || "sin fin"}`}>
             {task.baselineStart && task.baselineFinish && <i className="gantt-baseline" style={{ left: `${position(task.baselineStart)}%`, width: `${Math.max(.3,position(task.baselineFinish)-position(task.baselineStart))}%` }} />}
