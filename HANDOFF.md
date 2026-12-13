@@ -9,6 +9,35 @@ Zona horaria del usuario: Europe/Madrid
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
 
+## Plan de arreglo por fases: PR apilados sin fusionar (13/12/2026)
+
+El plan de arreglo del 13/12/2026 se está ejecutando en ramas apiladas,
+**ninguna fusionada ni desplegada todavía**: Fase 0 (#330), Fase 1 (#331),
+Fase 2 cola durable (#332), Fase 3 contenido/esquema (#333) y Fase 4 subida
+directa a R2 (rama `fase4-muse-subida-directa`, PR apilado sobre #333).
+Fusionar despliega producción automáticamente: hace falta aprobación
+expresa del dueño, fase a fase, y prueba previa en staging.
+
+**Fase 4 (subida directa a R2), estado:** código completo tras el
+interruptor `SUBIDA_DIRECTA_R2: "0"` en producción y staging. El panel
+huella el archivo en streaming, pide una URL firmada (SigV4 con WebCrypto;
+clave `direct-uploads/<id>/…`, tipo/tamaño/huella atados, 30 minutos),
+sube directo a R2 y confirma; el servidor verifica el objeto real
+(existencia, tamaño, content-type, magic bytes, SHA-256) antes de crear el
+expediente en «recibido» y encolar/disparar su procesado por el circuito de
+siempre. Sesión en D1 (`direct_upload_sessions`, migración `0035`
+aditiva), confirmación de un solo uso y solo para quien la pidió, límites
+por tipo con mensaje claro (PDF/DWG 200 MB, MPP 100 MB, resto 50/25 MB) y
+barrido en el cron de 15 minutos que borra subidas caducadas sin confirmar.
+Si la vía directa no está disponible, el panel sigue con la subida
+habitual. **Falta lo manual en Cloudflare** (no consta que exista): token
+R2 Object Read & Write acotado a cada bucket, secretos del Worker
+`R2_S3_ACCESS_KEY_ID`, `R2_S3_SECRET_ACCESS_KEY` y `R2_ACCOUNT_ID`, y
+política CORS del bucket con el origen del panel. Detalle y orden de
+encendido (staging primero) en `docs/subida-directa-r2.md`. No fingir que
+está activo: sin esos pasos responde «sin configurar» y se usa la vía
+habitual.
+
 ## Plan «cargas sin intervención» y avance provisional (04/12/2026, noche)
 
 El dueño pidió resolver de raíz que cada carga de la oficina necesite un arreglo
