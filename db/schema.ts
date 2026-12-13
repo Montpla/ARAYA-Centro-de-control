@@ -876,3 +876,48 @@ export const fileProcessingJobs = sqliteTable(
     index("file_processing_jobs_lease_idx").on(table.status, table.leaseExpiresAt),
   ],
 );
+
+/**
+ * Fase 4: sesiones de subida directa a R2.
+ *
+ * Una fila por autorización firmada: ata la clave del objeto
+ * (direct-uploads/<id>/…) a la persona que la pidió, a lo declarado
+ * (nombre, tamaño, tipo, SHA-256) y a su caducidad. El id de la sesión
+ * es también el id del expediente que nace al confirmar, así que la
+ * confirmación es de un solo uso y el barrido de huérfanos sabe qué
+ * objetos puede borrar sin tocar originales ya confirmados.
+ * Migración aditiva: tabla nueva, no toca datos existentes.
+ */
+export const directUploadSessions = sqliteTable(
+  "direct_upload_sessions",
+  {
+    id: text("id").primaryKey(),
+    uploaderEmail: text("uploader_email").notNull(),
+    uploaderName: text("uploader_name").notNull().default(""),
+    originalName: text("original_name").notNull(),
+    safeName: text("safe_name").notNull(),
+    extension: text("extension").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    storageKey: text("storage_key").notNull(),
+    // pendiente | confirmando | confirmada | rechazada | expirada
+    status: text("status").notNull().default("pendiente"),
+    // Metadatos de la carga (área, descripción, corte declarado, moneda,
+    // origen, autoPublish y clasificación provisional) en JSON: los
+    // mismos que la subida actual recibe por formulario.
+    metadataJson: text("metadata_json").notNull().default("{}"),
+    expiresAt: text("expires_at").notNull(),
+    confirmedAt: text("confirmed_at").notNull().default(""),
+    // Cuándo consta borrado el objeto huérfano/rechazado; vacío = aún no.
+    cleanedAt: text("cleaned_at").notNull().default(""),
+    lastError: text("last_error").notNull().default(""),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    index("direct_upload_sessions_status_expires_idx").on(table.status, table.expiresAt),
+    index("direct_upload_sessions_uploader_idx").on(table.uploaderEmail, table.createdAt),
+    uniqueIndex("direct_upload_sessions_storage_key_idx").on(table.storageKey),
+  ],
+);

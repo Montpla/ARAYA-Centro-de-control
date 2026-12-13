@@ -65,6 +65,11 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
   documento por sus anclas, no por su nombre. La señal fuerte decide ficha, prioridad
   y lectores fijos; el nombre es el fallback. Dudas abiertas en
   `docs/fase3-reglas-por-confirmar.md`.
+- `lib/subida-directa.ts`, `lib/subida-directa-run.ts`,
+  `app/api/files/direct-upload/` — **subida directa a R2** (Fase 4): URL firmada
+  SigV4, confirmación verificada antes de crear el expediente y barrido de
+  huérfanos. Tras el interruptor `SUBIDA_DIRECTA_R2` (apagado por defecto) y
+  sin credenciales S3 todavía; pasos manuales en `docs/subida-directa-r2.md`.
 - `lib/fixed-office-readers.ts`, `lib/executive-report.ts` — **lector fijo del Informe
   Ejecutivo** (.pptx, sin IA, en la misma subida): bloques reconocidos por el título de la
   lámina y autocomprobación con las cifras que el informe repite. Mapa del documento en
@@ -151,7 +156,10 @@ horas.
 GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_VERIFY_EMAIL`,
 `DEPLOY_VERIFY_PIN` (cuenta del dueño para leer producción desde los workflows),
 `CLAUDE_CODE_OAUTH_TOKEN`. Worker: `GITHUB_ACTIONS_TOKEN` (para lanzar workflows),
-`OPENAI_API_KEY`, claves VAPID de las notificaciones.
+`OPENAI_API_KEY`, claves VAPID de las notificaciones y, para la subida directa
+de la Fase 4 cuando se active, `R2_S3_ACCESS_KEY_ID`,
+`R2_S3_SECRET_ACCESS_KEY` y `R2_ACCOUNT_ID` (aún sin crear; ver
+`docs/subida-directa-r2.md`).
 
 ## Decisiones del negocio vigentes
 

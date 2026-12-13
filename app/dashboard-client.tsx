@@ -37,6 +37,12 @@ import {
 } from "../lib/site-plan-layout";
 import { computedView } from "../lib/computed-view";
 import { fetchWithEtag } from "../lib/conditional-fetch";
+import {
+  LIMITES_SUBIDA_DIRECTA,
+  Sha256Incremental,
+  extensionDe,
+  formatearLimite,
+} from "../lib/subida-directa";
 import type { EtagState } from "../lib/conditional-fetch";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
 import { describeSafetySource } from "../lib/safety-source";
@@ -1680,17 +1686,151 @@ const defaultUploadArea: Record<View, UploadArea> = {
 // workflow genera un derivado legible sin pedir otra carga al usuario.
 const DEFERRED_CONVERSION_EXTENSIONS = ["mpp", "dwg"];
 
+type UploadProjectInput = {
+  area: UploadArea;
+  description?: string;
+  declaredCutoff?: string;
+  section?: string;
+  source: "dashboard" | "dashboard_batch" | "mobile_share" | "agent";
+  sourceCurrency?: CurrencyCode | "auto";
+};
+
+const LIMITE_SUBIDA_HABITUAL = 50 * 1024 * 1024;
+// Códigos con los que el servidor dice «la vía directa no está disponible»:
+// el panel sigue entonces con la subida habitual, sin mostrar error.
+const CODIGOS_VIA_DIRECTA_NO_DISPONIBLE = new Set([
+  "subida_directa_apagada",
+  "subida_directa_sin_configurar",
+  "subida_directa_no_disponible",
+]);
+
+async function huellaDelArchivo(file: File): Promise<string> {
+  // En streaming cuando el navegador lo permite: ni siquiera el panel
+  // carga el archivo entero en memoria para huellarlo.
+  if (typeof file.stream === "function") {
+    const lector = file.stream().getReader();
+    const huella = new Sha256Incremental();
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      if (value?.length) huella.actualizar(value);
+    }
+    return huella.digestHex();
+  }
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Fase 4: subida directa a R2 con URL firmada. Devuelve el resultado si
+ * la vía directa completó (o el servidor rechazó el archivo con motivo,
+ * que se lanza como error), y null cuando toca seguir con la subida
+ * habitual: interruptor apagado, sin configurar, firma no disponible o
+ * PUT fallido con un archivo que la vía habitual aún admite.
+ */
+async function uploadProjectFileDirecto(
+  file: File,
+  input: UploadProjectInput,
+): Promise<UploadResult | null> {
+  const extension = extensionDe(file.name);
+  const limiteDirecto = LIMITES_SUBIDA_DIRECTA[extension];
+  if (!limiteDirecto) return null; // la vía habitual dará el mensaje de formato
+  if (file.size > limiteDirecto) {
+    if (file.size > LIMITE_SUBIDA_HABITUAL) {
+      throw new Error(
+        `El archivo supera el límite de ${formatearLimite(limiteDirecto)} para archivos .${extension}. Reduce su tamaño o divídelo antes de subirlo.`,
+      );
+    }
+    return null; // cabe en la vía habitual aunque no en la directa
+  }
+  let autorizacion: Response;
+  try {
+    autorizacion = await fetch("/api/files/direct-upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: file.name,
+        sizeBytes: file.size,
+        mimeType: file.type,
+        sha256: await huellaDelArchivo(file),
+        area: input.area,
+        description: input.description ?? "",
+        declaredCutoff: input.declaredCutoff ?? "",
+        section: input.section ?? "",
+        source: input.source,
+        sourceCurrency: input.sourceCurrency ?? "auto",
+        autoPublish: true,
+      }),
+    });
+  } catch {
+    return null;
+  }
+  const datosAutorizacion = (await autorizacion.json().catch(() => ({}))) as {
+    uploadId?: string;
+    url?: string;
+    headers?: Record<string, string>;
+    error?: string;
+    codigo?: string;
+  };
+  if (!autorizacion.ok || !datosAutorizacion.url || !datosAutorizacion.uploadId) {
+    if (CODIGOS_VIA_DIRECTA_NO_DISPONIBLE.has(datosAutorizacion.codigo ?? "")
+      || autorizacion.status >= 500) return null;
+    throw new Error(datosAutorizacion.error ?? "No se pudo autorizar la subida del archivo.");
+  }
+  let subida: Response;
+  try {
+    subida = await fetch(datosAutorizacion.url, {
+      method: "PUT",
+      headers: datosAutorizacion.headers ?? {},
+      body: file,
+    });
+  } catch {
+    if (file.size <= LIMITE_SUBIDA_HABITUAL) return null;
+    throw new Error("No se pudo completar la subida directa del archivo. Comprueba tu conexión e inténtalo de nuevo.");
+  }
+  if (!subida.ok) {
+    if (file.size <= LIMITE_SUBIDA_HABITUAL) return null;
+    throw new Error("El almacenamiento rechazó la subida directa del archivo. Vuelve a seleccionarlo e inténtalo de nuevo.");
+  }
+  // Confirmación con un reintento: es de un solo uso en el servidor, así
+  // que reintentar tras un fallo de red no duplica el expediente.
+  for (let intento = 0; intento < 2; intento += 1) {
+    let confirmacion: Response;
+    try {
+      confirmacion = await fetch("/api/files/direct-upload/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId: datosAutorizacion.uploadId }),
+      });
+    } catch {
+      if (intento === 0) continue;
+      throw new Error("El archivo llegó al almacenamiento, pero no se pudo confirmar su registro. Consulta «Mis cargas» antes de volver a subirlo.");
+    }
+    const resultado = (await confirmacion.json().catch(() => ({}))) as UploadResult & { codigo?: string };
+    if (confirmacion.ok) return resultado;
+    if (resultado.codigo === "ya_confirmada") {
+      return { message: "Archivo recibido y protegido. El análisis continúa automáticamente en segundo plano." };
+    }
+    if ((confirmacion.status >= 500 || resultado.codigo === "confirmacion_en_curso") && intento === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      continue;
+    }
+    throw new Error(resultado.error ?? "No se pudo confirmar la subida del archivo.");
+  }
+  throw new Error("No se pudo confirmar la subida del archivo. Consulta «Mis cargas» antes de volver a subirlo.");
+}
+
 async function uploadProjectFile(
   file: File,
-  input: {
-    area: UploadArea;
-    description?: string;
-    declaredCutoff?: string;
-    section?: string;
-    source: "dashboard" | "dashboard_batch" | "mobile_share" | "agent";
-    sourceCurrency?: CurrencyCode | "auto";
-  },
+  input: UploadProjectInput,
 ) {
+  const directo = await uploadProjectFileDirecto(file, input);
+  if (directo) {
+    window.dispatchEvent(new CustomEvent("araya-files-updated"));
+    return directo;
+  }
   const formData = new FormData();
   formData.set("file", file);
   formData.set("area", input.area);

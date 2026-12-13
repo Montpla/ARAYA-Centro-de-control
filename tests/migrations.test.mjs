@@ -249,10 +249,11 @@ test("migración 0034: cutoff_source aditiva sobre expedientes existentes", asyn
   database.close();
 
   // El diario la registra tras la 0033 (0032 auto_publish y 0033 perfiles
-  // detectados llegaron antes en la integración de la Fase 3).
+  // detectados llegaron antes en la integración de la Fase 3; la 0035 de
+  // la Fase 4 va después, así que ya no es la última entrada).
   const state = await journal();
-  assert.equal(state.entries.at(-1).tag, "0034_corte_explicito");
-  assert.equal(state.entries.at(-2).tag, "0033_perfiles_detectados");
+  const tags = state.entries.map((entry) => entry.tag);
+  assert.equal(tags[tags.indexOf("0034_corte_explicito") - 1], "0033_perfiles_detectados");
   const schema = await readFile(new URL("db/schema.ts", root), "utf8");
   assert.match(schema, /cutoffSource: text\("cutoff_source"\)/);
 });

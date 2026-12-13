@@ -41,6 +41,8 @@
   ],
   "vars": {
     "COLA_DURABLE": "0",
-    "COLA_DURABLE_TIPOS": ""
+    "COLA_DURABLE_TIPOS": "",
+    "SUBIDA_DIRECTA_R2": "0",
+    "R2_BUCKET_NAME": "araya-centro-control-files"
   }
 }
