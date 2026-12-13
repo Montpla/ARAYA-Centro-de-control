@@ -113,7 +113,7 @@ test("servidor y cliente sincronizan los apartamentos con las fases del edificio
   assert.match(cliente, /syncUnitsWithBuildingPhases\(building\)/);
 });
 
-test("los apartamentos suben hasta el avance del edificio que da la cubicación", () => {
+test("los apartamentos siguen el avance del edificio que da la cubicación, al alza y a la baja", () => {
   const edificio = structuredClone(buildings.find((item) => item.shortName === "3"));
   syncUnitsWithBuildingPhases(edificio);
   const antes = edificio.units.map((unit) => unitOverallProgress(unit, []));
@@ -130,10 +130,15 @@ test("los apartamentos suben hasta el avance del edificio que da la cubicación"
   const orden = (lista) => lista.map((_, i) => i).sort((a, b) => lista[a] - lista[b] || a - b);
   if (new Set(antes).size === antes.length) assert.deepEqual(orden(despues), orden(antes));
 
-  // Si el edificio baja por debajo de sus apartamentos, no se toca nada.
-  edificio.progress = 1;
+  // Mismo dato, mismo valor también al bajar: si la cubicación deja el
+  // edificio por debajo de sus apartamentos, éstos bajan con él en vez de
+  // mostrar otro porcentaje en la pantalla de Apartamentos.
+  edificio.progress = 10;
   alignUnitsWithBuildingProgress(edificio, []);
-  assert.deepEqual(edificio.units.map((unit) => unitOverallProgress(unit, [])), antes);
+  const bajados = edificio.units.map((unit) => unitOverallProgress(unit, []));
+  const mediaBajada = bajados.reduce((suma, valor) => suma + valor, 0) / bajados.length;
+  assert.ok(Math.abs(mediaBajada - 10) < 0.01, `media ${mediaBajada} frente a 10`);
+  bajados.forEach((valor, index) => assert.ok(valor <= antes[index]));
 });
 
 test("el servidor y el panel alinean los apartamentos con el edificio", async () => {

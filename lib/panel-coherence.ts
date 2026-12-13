@@ -1,14 +1,23 @@
 // ¿Queda el panel coherente después de una carga? La verificación de cada
 // archivo (lib/upload-verification.ts) mira si el archivo entró bien; esto mira
-// si los números que pinta el Centro de Control cuadran entre sí: que el
-// avance del resumen sea el último punto de la Curva S, que la curva llegue al
-// mes del corte, que el plan del corte sea el de ese mes, que todos los
-// edificios tengan un avance válido (es lo que decide su color) y que el
-// urbanismo del resumen sea el del plano.
+// si los números que pinta el Centro de Control cuadran entre sí.
+//
+// Identidades reales, no tautologías: el avance y el plan que pinta el
+// resumen se derivan del último punto de la Curva S (lib/spatial-live-data),
+// así que compararlos entre sí siempre cuadra y no prueba nada. En su lugar
+// se contrasta lo publicado por cada fuente en las claves vivas crudas
+// (projectSnapshot.* frente a la curva), la identidad aritmética del desvío,
+// la monotonía de la serie, la media de edificios empezados frente a su KPI
+// publicado, la media de apartamentos frente al avance de su edificio y el
+// urbanismo del resumen frente al del plano. Si una clave cruda no existe,
+// ese chequeo se omite: no se sustituye por comparar un derivado consigo
+// mismo.
 //
 // Función pura: recibe lo que sirve producción (/api/control-room y
 // /api/live-data) y devuelve comprobaciones con el mismo formato que la
 // verificación. Sólo porcentajes y fechas, nunca importes.
+
+import { mesDeEtiquetaCurva } from "./auditoria-valores.ts";
 
 export type CoherenceSeverity = "ok" | "aviso" | "anomalia";
 export type CoherenceCheck = { id: string; severity: CoherenceSeverity; detail: string };
@@ -18,20 +27,25 @@ export type CoherenceInput = {
   planning: {
     physicalActual?: number | null;
     kpiPlan?: number | null;
+    kpiDeviationPoints?: number | null;
     curveActualAtCutoff?: number | null;
     curvePlanAtCutoff?: number | null;
     curveCutoffLabel?: string | null;
+    curveSeries?: Array<{
+      month?: unknown;
+      actual?: number | null;
+      planned?: number | null;
+    }> | null;
   };
   liveValues: Record<string, unknown>;
-  // Los edificios tal como los pinta el panel (base + datos publicados): su
-  // avance es lo que decide el color de cada uno.
-  buildings: Array<{ name?: unknown; progress?: unknown }>;
+  buildings: Array<{
+    name?: unknown;
+    progress?: unknown;
+    units?: Array<{ progress?: unknown; alignedProgress?: unknown }> | null;
+  }>;
 };
 
-// Medio punto: por debajo es redondeo entre fuentes.
 const TOLERANCE_POINTS = 0.5;
-
-const month = (value: unknown) => String(value ?? "").slice(0, 7);
 const asNumber = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const pct = (value: number) => `${Math.round(value * 100) / 100}%`;
 
@@ -39,36 +53,67 @@ export function evaluatePanelCoherence(input: CoherenceInput): CoherenceCheck[] 
   const checks: CoherenceCheck[] = [];
   const { planning, liveValues } = input;
 
-  const actual = asNumber(planning.physicalActual);
+  const publishedActual = asNumber(liveValues["projectSnapshot.overallProgress"]);
   const curveActual = asNumber(planning.curveActualAtCutoff);
-  if (actual !== null && curveActual !== null && Math.abs(actual - curveActual) > TOLERANCE_POINTS) {
+  if (publishedActual !== null && curveActual !== null && Math.abs(publishedActual - curveActual) > TOLERANCE_POINTS) {
     checks.push({
       id: "curva_vs_resumen",
       severity: "anomalia",
-      detail: `El resumen marca ${pct(actual)} de avance pero el último punto de la Curva S es ${pct(curveActual)}.`,
+      detail: `El avance publicado en el snapshot es ${pct(publishedActual)} pero el último punto de la Curva S es ${pct(curveActual)}: dos fuentes del mismo dato no coinciden.`,
     });
   }
 
-  const plan = asNumber(planning.kpiPlan);
+  const publishedPlan = asNumber(liveValues["projectSnapshot.plannedProgress"]);
   const curvePlan = asNumber(planning.curvePlanAtCutoff);
-  if (plan !== null && curvePlan !== null && Math.abs(plan - curvePlan) > TOLERANCE_POINTS) {
+  if (publishedPlan !== null && curvePlan !== null && Math.abs(publishedPlan - curvePlan) > TOLERANCE_POINTS) {
     checks.push({
       id: "plan_vs_curva",
       severity: "aviso",
-      detail: `El plan del resumen (${pct(plan)}) no coincide con el de la Curva S en el corte (${pct(curvePlan)}).`,
+      detail: `El plan publicado en el snapshot (${pct(publishedPlan)}) no coincide con el de la Curva S en el corte (${pct(curvePlan)}).`,
     });
   }
 
-  const cutoffMonth = month(input.cutoff);
-  const curveMonth = month(planning.curveCutoffLabel);
-  if (/^\d{4}-\d{2}$/.test(cutoffMonth) && /^\d{4}-\d{2}$/.test(curveMonth) && curveMonth < cutoffMonth) {
+  const actual = asNumber(planning.physicalActual);
+  const plan = asNumber(planning.kpiPlan);
+  const deviation = asNumber(planning.kpiDeviationPoints);
+  if (actual !== null && plan !== null && deviation !== null && Math.abs(deviation - (actual - plan)) > 0.11) {
+    checks.push({
+      id: "desvio_identidad",
+      severity: "anomalia",
+      detail: `El desvío mostrado (${pct(deviation)} pp) no es ejecutado menos plan (${pct(actual)} − ${pct(plan)}).`,
+    });
+  }
+
+  const cutoffMonth = /^\d{4}-\d{2}/.test(String(input.cutoff ?? ""))
+    ? String(input.cutoff).slice(0, 7)
+    : mesDeEtiquetaCurva(input.cutoff, input.cutoff);
+  const curveMonth = mesDeEtiquetaCurva(planning.curveCutoffLabel, input.cutoff);
+  if (cutoffMonth && curveMonth && curveMonth < cutoffMonth) {
     checks.push({
       id: "curva_atrasada",
-      // Falta un documento, no hay un fallo de código: el ejecutado lo fija el
-      // Excel de la curva reprogramada del mes (norma del 25/11/2026).
       severity: "aviso",
-      detail: `La Curva S se quedó en ${curveMonth} y el corte vigente es ${cutoffMonth}: falta subir el Excel de la curva reprogramada de ese mes, que fija el ejecutado.`,
+      detail: `La Curva S se quedó en ${curveMonth} («${String(planning.curveCutoffLabel)}») y el corte vigente es ${cutoffMonth}: falta subir el Excel de la curva reprogramada de ese mes, que fija el ejecutado.`,
     });
+  }
+
+  const series = Array.isArray(planning.curveSeries) ? planning.curveSeries : [];
+  let previousActual: number | null = null;
+  let previousPlanned: number | null = null;
+  for (const point of series) {
+    const pointActual = asNumber(point?.actual);
+    const pointPlanned = asNumber(point?.planned);
+    const label = String(point?.month ?? "sin etiqueta");
+    if (pointActual !== null && (pointActual < 0 || pointActual > 100)) {
+      checks.push({ id: "curva_fuera_de_rango", severity: "anomalia", detail: `El ejecutado de la Curva S en «${label}» (${pct(pointActual)}) está fuera de 0–100 %.` });
+    }
+    if (pointActual !== null && previousActual !== null && pointActual < previousActual - 0.01) {
+      checks.push({ id: "curva_no_monotona", severity: "anomalia", detail: `El ejecutado acumulado de la Curva S baja en «${label}»: de ${pct(previousActual)} a ${pct(pointActual)}.` });
+    }
+    if (pointPlanned !== null && previousPlanned !== null && pointPlanned < previousPlanned - 0.01) {
+      checks.push({ id: "curva_no_monotona", severity: "aviso", detail: `El plan acumulado de la Curva S baja en «${label}»: de ${pct(previousPlanned)} a ${pct(pointPlanned)}.` });
+    }
+    if (pointActual !== null) previousActual = pointActual;
+    if (pointPlanned !== null) previousPlanned = pointPlanned;
   }
 
   const invalid: string[] = [];
@@ -81,6 +126,43 @@ export function evaluatePanelCoherence(input: CoherenceInput): CoherenceCheck[] 
       id: "edificios_sin_avance",
       severity: "anomalia",
       detail: `${invalid.length} edificio(s) sin avance válido (no se pueden colorear): ${invalid.slice(0, 6).join(", ")}${invalid.length > 6 ? " …" : ""}.`,
+    });
+  }
+
+  const started = input.buildings
+    .map((building) => asNumber(building?.progress))
+    .filter((value): value is number => value !== null && value > 0);
+  const publishedActive = asNumber(liveValues["projectSnapshot.activeBuildingsProgress"]);
+  if (started.length && publishedActive !== null) {
+    const mean = started.reduce((sum, value) => sum + value, 0) / started.length;
+    if (Math.abs(mean - publishedActive) > TOLERANCE_POINTS) {
+      checks.push({
+        id: "edificios_empezados_vs_kpi",
+        severity: "aviso",
+        detail: `La media de los ${started.length} edificios empezados es ${pct(mean)} pero el KPI publicado de edificios en marcha es ${pct(publishedActive)}.`,
+      });
+    }
+  }
+
+  const mismatched: string[] = [];
+  input.buildings.forEach((building, index) => {
+    const target = asNumber(building?.progress);
+    const units = Array.isArray(building?.units) ? building.units : [];
+    if (target === null || !units.length) return;
+    const shown = units
+      .map((unit) => asNumber(unit?.alignedProgress) ?? asNumber(unit?.progress))
+      .filter((value): value is number => value !== null);
+    if (shown.length !== units.length) return;
+    const mean = shown.reduce((sum, value) => sum + value, 0) / shown.length;
+    if (Math.abs(mean - target) > TOLERANCE_POINTS) {
+      mismatched.push(`${String(building?.name ?? `buildings.${index}`)}: edificio ${pct(target)} frente a apartamentos ${pct(mean)}`);
+    }
+  });
+  if (mismatched.length) {
+    checks.push({
+      id: "apartamentos_vs_edificio",
+      severity: "anomalia",
+      detail: `El avance de los apartamentos no coincide con el de su edificio en ${mismatched.length} edificio(s): ${mismatched.slice(0, 6).join("; ")}${mismatched.length > 6 ? " …" : ""}.`,
     });
   }
 

@@ -1,3 +1,5 @@
+import { staleCutoffWarning } from "./data-freshness.ts";
+
 export type CurrencyCode = "USD" | "DOP";
 
 export const DEFAULT_DISPLAY_CURRENCY: CurrencyCode = "USD";
@@ -56,8 +58,12 @@ export function resolveSourceCurrency(input: {
   return "DOP";
 }
 
-export function exchangeRateNote(displayCurrency: CurrencyCode) {
-  return displayCurrency === "USD"
+export function exchangeRateNote(displayCurrency: CurrencyCode, now: number = Date.now()) {
+  const base = displayCurrency === "USD"
     ? `Conversión visual · 1 DOP = ${DOP_TO_USD.toFixed(6)} USD · corte ${FX_RATE_CUTOFF}`
     : `Importes fuente en DOP · 1 USD = ${USD_TO_DOP.toFixed(6)} DOP · corte ${FX_RATE_CUTOFF}`;
+  // El tipo es un valor fijo de junio de 2026: cuando envejece, la nota lo
+  // dice en vez de seguir presentando la conversión como vigente.
+  const warning = staleCutoffWarning("Tipo de cambio DOP/USD", FX_RATE_CUTOFF, now);
+  return warning ? `${base}. ${warning}` : base;
 }

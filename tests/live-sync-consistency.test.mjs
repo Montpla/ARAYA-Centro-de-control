@@ -398,9 +398,10 @@ test("la tarjeta \"Mayor avance\" de urbanismo sale del mismo array que la tarje
 // conexión pero no se pudo aplicar» de «sin conexión», y la cinta, la
 // cabecera y la barra lateral ramifican por liveSync.status.
 test("la cinta de sincronización ramifica por estado y existe el estado error", async () => {
-  const [dashboard, styles] = await Promise.all([
+  const [dashboard, styles, freshness] = await Promise.all([
     readFile("app/dashboard-client.tsx", "utf8"),
     readFile("app/globals.css", "utf8"),
+    readFile("lib/data-freshness.ts", "utf8"),
   ]);
 
   assert.match(
@@ -409,39 +410,38 @@ test("la cinta de sincronización ramifica por estado y existe el estado error",
     "LiveSyncState debe distinguir el error de aplicación de la falta de conexión",
   );
 
+  // La cinta pinta el texto calculado por syncRibbonText (lib/data-freshness),
+  // que ramifica por estado y muestra la antigüedad del último dato por su
+  // corte: el refresco de 5 s no se presenta como datos nuevos ni como
+  // «tiempo real».
   const ribbonStart = dashboard.indexOf("live-data-ribbon ${online ? liveSync.status");
   assert.ok(ribbonStart >= 0, "no se encontró la cinta de datos vivos");
-  const ribbon = dashboard.slice(ribbonStart, ribbonStart + 2_500);
-  for (const status of ["connected", "syncing", "error"]) {
-    assert.match(
-      ribbon,
-      new RegExp(`liveSync\\.status === "${status}"`),
-      `la cinta debe ramificar por liveSync.status === "${status}", no decir siempre «sincronizado»`,
-    );
+  const ribbon = dashboard.slice(ribbonStart, ribbonStart + 1_200);
+  assert.match(ribbon, /ribbonText\.headline/);
+  assert.match(ribbon, /ribbonText\.detail/);
+  assert.match(dashboard, /syncRibbonText\(\{/);
+  assert.doesNotMatch(dashboard, /Tiempo real ·/);
+  for (const headline of [
+    "Centro de Control sincronizado",
+    "Sincronizando datos…",
+    "Sin sincronizar · datos vivos no conectados",
+    "Modo sin conexión · solo lectura",
+  ]) {
+    assert.match(freshness, new RegExp(headline.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  // La frase de conectado se mantiene intacta; las demás dicen la verdad
-  // de cada estado, incluida qué revisión se está mostrando en error.
-  assert.match(ribbon, /"Centro de Control sincronizado"/);
-  assert.match(ribbon, /Gráficas, cifras, porcentajes, cronograma y avance se actualizan automáticamente cada 5 segundos\./);
-  assert.match(ribbon, /"Sincronizando datos…"/);
-  assert.match(
-    ribbon,
-    /Sin sincronizar · se muestra la revisión \$\{liveSync\.revision \? `v\$\{liveSync\.revision\}` : "base"\} · reintentando cada 5 s/,
-    "en error la cinta debe decir qué revisión se muestra (o «base») y que reintenta cada 5 s",
-  );
-  assert.match(ribbon, /"Modo sin conexión · solo lectura"/);
+  assert.match(freshness, /no implica datos nuevos/);
+  assert.match(freshness, /último dato/);
 
-  // Cabecera y barra lateral también tienen rama de error.
+  // Cabecera con rama de error y antigüedad; barra lateral calculada, sin
+  // afirmar «datos vivos conectados» en error o sin conexión.
   assert.match(
     dashboard,
-    /liveSync\.status === "error"\s*\n\s*\? `Sin sincronizar · v\$\{liveSync\.revision \|\| "base"\} · reintentando cada 5 s`/,
+    /liveSync\.status === "error"\s*\n\s*\? `Sin sincronizar · v\$\{liveSync\.revision \|\| "base"\} · reintentando cada 5 s/,
     "la cabecera debe mostrar el estado de error, no «Reconectando datos…»",
   );
-  assert.match(
-    dashboard,
-    /liveSync\.status === "error"\s*\n\s*\? `Sin sincronizar · se muestra la versión \$\{liveSync\.revision \|\| "base"\} · reintentando cada 5 s`/,
-    "la barra lateral debe mostrar el estado de error con la versión que se ve",
-  );
+  assert.match(dashboard, /sidebarSyncLabel\(\{/);
+  assert.doesNotMatch(dashboard, /\? "Datos vivos conectados" :/);
+  assert.match(freshness, /Sin conexión · datos vivos no conectados/);
 
   // El ámbar de error acompaña al de sin conexión en cabecera y cinta.
   assert.match(styles, /\.live-sync\.error,/);

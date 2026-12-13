@@ -10,8 +10,7 @@
 
 import { appendFile, writeFile } from "node:fs/promises";
 import { listarTodosLosArchivos } from "./listar-archivos.mjs";
-import { buildings as baselineBuildings } from "../app/demo-data.ts";
-import { materializeLiveRoot } from "../lib/live-data.ts";
+import { materializeSpatialLiveData } from "../lib/spatial-live-data.ts";
 import { evaluatePanelCoherence } from "../lib/panel-coherence.ts";
 
 const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
@@ -91,7 +90,7 @@ async function coherenciaDelPanel() {
       cutoff: controlRoom.cutoff ?? "",
       planning: controlRoom.planning ?? {},
       liveValues: live.values ?? {},
-      buildings: materializeLiveRoot("buildings", baselineBuildings, live.values ?? {}),
+      buildings: materializeSpatialLiveData(live.values ?? {}).buildings,
     });
   } catch (error) {
     console.log(`(No se pudo comprobar la coherencia del panel: ${error instanceof Error ? error.message : error})`);

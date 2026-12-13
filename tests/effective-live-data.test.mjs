@@ -560,7 +560,15 @@ test("central redactor inspects source records and notes plus issue detail", () 
   const publicSources = liveData.redactFinancialFields("dataSources", sources);
   const publicIssues = liveData.redactFinancialFields("juneDataQualityIssues", issues);
   assert.deepEqual(JSON.parse(JSON.stringify(publicSources)), [sources[2]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(publicIssues)), [issues[1]]);
+  // Las conciliaciones conservan el título (para que el contador coincida
+  // con la Sala operativa) y pierden el detalle económico.
+  assert.deepEqual(JSON.parse(JSON.stringify(publicIssues)), [
+    {
+      title: "Conciliacion",
+      detail: "La incidencia está registrada. El detalle económico requiere permiso de Finanzas.",
+    },
+    issues[1],
+  ]);
 });
 
 test("a newer complete root invalidates an older child override", async () => {

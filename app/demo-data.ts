@@ -422,7 +422,7 @@ export const timeline: TimelineEvent[] = [
     time: "14:39",
     type: "hito",
     title: "Cronograma MPP guardado",
-    detail: "El archivo registra 22,37% de avance del cronograma (corte 30/07) y proyecta el final para el 07/06/2027.",
+    detail: "El archivo registra 22,37% de avance del cronograma (corte 30/07) y proyectaba entonces el final para el 07/06/2027; la previsión vigente es la del evento «Fin previsto del proyecto».",
     building: "Proyecto",
     author: "Microsoft Project",
   },

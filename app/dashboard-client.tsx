@@ -22,6 +22,22 @@ import {
   activeBuildingsProgress,
   projectDateForDisplay,
 } from "../lib/progress-model";
+import { buildUnifiedReconciliations } from "../lib/conciliaciones";
+import {
+  reconcileTimelineWithProjectFinish,
+  reconcileWorkPackagesWithProjectFinish,
+  resolveProjectFinish,
+} from "../lib/project-finish";
+import {
+  NOTA_AVANCE_CONJUNTO_APARTAMENTOS,
+  alcanceDisciplinasEdificios,
+  alcanceDisciplinasPlanificacion,
+  discrepanciaPresupuestoTipoA,
+  kpiDisponibleFinanzas,
+  paquetesConAvance,
+  porcentajeTerminadas,
+  saltosUnidadHorasSeguridad,
+} from "../lib/auditoria-valores";
 import {
   progressBandClass,
   progressBandDefinitions,
@@ -49,9 +65,18 @@ import { describeSafetySource } from "../lib/safety-source";
 import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
 import {
   STAT_CARD_FRESHNESS_KEYS,
+  ageDaysFor,
+  computeModuleStatus,
+  describeAgeDays,
+  formatCutoffDisplay,
+  freshnessWarningText,
+  latestDataReading,
+  parseCutoffDate,
   readFreshness,
+  sidebarSyncLabel,
+  syncRibbonText,
 } from "../lib/data-freshness";
-import type { FreshnessLevel, ProvenanceEntry } from "../lib/data-freshness";
+import type { FreshnessKeySpec, FreshnessLevel, ProvenanceEntry } from "../lib/data-freshness";
 import {
   liveAntonelyDetailTotals,
   liveDataAuthorityMatrix,
@@ -455,6 +480,7 @@ type ChatMessage = {
   role: "assistant" | "user";
   text: string;
   mode?: string;
+  liveDataWarning?: string;
 };
 
 type FinancialProcessingReceipt = {
@@ -929,6 +955,7 @@ type WorkspaceDetail = {
   title: string;
   summary: string;
   status?: "live" | "partial" | "ready" | "observed";
+  statusNote?: string;
   metrics?: Array<{ label: string; value: string }>;
   notes?: string[];
   pendingFields?: string[];
@@ -940,7 +967,10 @@ type WorkspaceModule = {
   id: string;
   label: string;
   detail: string;
-  status: "live" | "partial" | "ready" | "observed";
+  // Solo estructura: «ready» = campos aún por construir. La etiqueta visible
+  // se calcula desde la procedencia y el corte reales (computeModuleStatus).
+  declaredStatus: "live" | "partial" | "ready" | "observed";
+  liveKeys: readonly FreshnessKeySpec[];
   sourceIds: string[];
   targetView?: View;
   pendingFields?: string[];
@@ -972,7 +1002,7 @@ const freshnessBadgeLabel: Record<FreshnessLevel, string> = {
   fresh: "Al día",
   aging: "Un cierre pendiente",
   stale: "Desactualizado",
-  unknown: "Sin procedencia",
+  unknown: "Base integrada",
 };
 
 // Punto de color junto al indicador: comunica la edad real del dato sin
@@ -985,7 +1015,7 @@ function FreshnessDot({ eyebrow }: { eyebrow: string }) {
     () => (keys ? readFreshness(provenance, keys) : null),
     [keys, provenance],
   );
-  if (!reading || reading.level === "unknown") return null;
+  if (!reading) return null;
   return (
     <i
       className={`freshness-dot freshness-${reading.level}`}
@@ -996,17 +1026,61 @@ function FreshnessDot({ eyebrow }: { eyebrow: string }) {
   );
 }
 
+// Aviso visible bajo la cifra cuando el KPI no está al día: un punto de
+// color no basta para un dato de hace meses o de la base integrada.
+function FreshnessWarning({ eyebrow }: { eyebrow: string }) {
+  const provenance = useContext(ProvenanceContext);
+  const keys = STAT_CARD_FRESHNESS_KEYS[eyebrow];
+  const reading = useMemo(
+    () => (keys ? readFreshness(provenance, keys) : null),
+    [keys, provenance],
+  );
+  const warning = reading ? freshnessWarningText(reading) : null;
+  if (!warning || !reading) return null;
+  return (
+    <small className={`freshness-warning freshness-warning-${reading.level}`} role="note">
+      {warning}
+    </small>
+  );
+}
+
 // Detalle textual para la ficha contextual del KPI, donde sí hay espacio.
+// También para la base integrada sin procedencia: es justo el caso que hay
+// que declarar, no esconder.
 function freshnessDetailMetrics(eyebrow: string, provenance: Record<string, ProvenanceEntry>) {
   const keys = STAT_CARD_FRESHNESS_KEYS[eyebrow];
   if (!keys) return [];
   const reading = readFreshness(provenance, keys);
-  if (reading.level === "unknown") return [];
+  if (reading.level === "unknown" || reading.ageDays === null) {
+    return [
+      { label: "Frescura del dato", value: "Base integrada · sin procedencia viva (histórico, no actual)" },
+    ];
+  }
   return [
-    { label: "Frescura del dato", value: `${freshnessBadgeLabel[reading.level]} · ${reading.ageDays} días` },
-    ...(reading.cutoff ? [{ label: "Corte", value: reading.cutoff }] : []),
-    ...(reading.sourceName ? [{ label: "Última fuente", value: reading.sourceName }] : []),
+    { label: "Frescura del dato", value: `${freshnessBadgeLabel[reading.level]} · ${reading.ageDays} días${reading.coverage === "partial" ? " · cobertura parcial" : ""}` },
+    ...(reading.cutoff ? [{ label: "Corte que gobierna", value: reading.cutoff }] : []),
+    ...(reading.sourceName ? [{ label: "Fuente del corte", value: reading.sourceName }] : []),
   ];
+}
+
+// Banner de sección con el corte que gobierna un conjunto de raíces
+// (Finanzas, Ventas…): visible sin abrir ninguna ficha.
+function FreshnessBanner({ title, liveKeys }: { title: string; liveKeys: readonly FreshnessKeySpec[] }) {
+  const provenance = useContext(ProvenanceContext);
+  const reading = useMemo(() => readFreshness(provenance, liveKeys), [liveKeys, provenance]);
+  const warning = freshnessWarningText(reading);
+  if (!warning) {
+    return (
+      <p className="freshness-banner freshness-banner-fresh" role="note">
+        {title}: al día · corte {reading.cutoff} · {reading.ageDays === null ? "" : describeAgeDays(reading.ageDays)}.
+      </p>
+    );
+  }
+  return (
+    <p className={`freshness-banner freshness-banner-${reading.level}`} role="alert">
+      {title}: {warning}. {reading.label}
+    </p>
+  );
 }
 
 const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
@@ -1016,10 +1090,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Cada bloque abre la sección responsable y conserva el documento que respalda el dato.",
     sourceIds: ["source-june-consolidated", "source-june-pdf", "source-xls", "source-mpp"],
     modules: [
-      { id: "executive-kpis", label: "Indicadores ejecutivos", detail: "Avance, plazo, alcance y alertas del corte.", status: "live", sourceIds: ["source-june-consolidated", "source-xls", "source-mpp"], targetView: "planificacion" },
-      { id: "spatial-control", label: "Control espacial", detail: "Edificios, apartamentos y urbanismo enlazados con el plano.", status: "live", sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "implantacion" },
-      { id: "direction-reports", label: "Informes de Dirección", detail: "Generación semanal y mensual con el último cierre validado.", status: "live", sourceIds: ["source-june-consolidated", "source-june-pdf"], targetView: "fuentes" },
-      { id: "decision-log", label: "Decisiones y alertas", detail: "Brechas priorizadas y acciones de recuperación.", status: "partial", sourceIds: ["source-june-consolidated", "source-june-works"], targetView: "cronologia", pendingFields: ["Responsable", "Fecha objetivo", "Estado de la decisión"] },
+      { id: "executive-kpis", label: "Indicadores ejecutivos", detail: "Avance, plazo, alcance y alertas del corte.", declaredStatus: "live", liveKeys: [["monthlyPlan", "projectSnapshot"]], sourceIds: ["source-june-consolidated", "source-xls", "source-mpp"], targetView: "planificacion" },
+      { id: "spatial-control", label: "Control espacial", detail: "Edificios, apartamentos y urbanismo enlazados con el plano.", declaredStatus: "live", liveKeys: ["buildings", "urbanismAreas"], sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "implantacion" },
+      { id: "direction-reports", label: "Informes de Dirección", detail: "Generación semanal y mensual con el último cierre validado.", declaredStatus: "live", liveKeys: ["juneReport", "monthlyPlan"], sourceIds: ["source-june-consolidated", "source-june-pdf"], targetView: "fuentes" },
+      { id: "decision-log", label: "Decisiones y alertas", detail: "Brechas priorizadas y acciones de recuperación.", declaredStatus: "partial", liveKeys: ["managementActions"], sourceIds: ["source-june-consolidated", "source-june-works"], targetView: "cronologia", pendingFields: ["Responsable", "Fecha objetivo", "Estado de la decisión"] },
     ],
     connections: [{ label: "Planificación", view: "planificacion" }, { label: "Implantación", view: "implantacion" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1029,10 +1103,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Los paquetes, hitos y desviaciones quedan preparados para recibir nuevas actualizaciones del MPP y del avance físico.",
     sourceIds: ["source-mpp", "source-xls", "source-june-works", "source-june-consolidated"],
     modules: [
-      { id: "s-curve", label: "Curva S", detail: "Plan operativo y ejecutado real por mes.", status: "live", sourceIds: ["source-xls", "source-june-works"] },
-      { id: "master-schedule", label: "Cronograma maestro", detail: "Paquetes, línea base, fin previsto y camino crítico.", status: "live", sourceIds: ["source-mpp"], targetView: "cronologia" },
-      { id: "recovery-plan", label: "Plan de recuperación", detail: "Acciones propuestas y seguimiento de su ejecución.", status: "partial", sourceIds: ["source-june-works"], pendingFields: ["Responsable", "Inicio", "Fin", "Evidencia", "Resultado"] },
-      { id: "lookahead", label: "Lookahead semanal", detail: "Espacio preparado para planificación de corto plazo.", status: "ready", sourceIds: ["source-mpp"], pendingFields: ["Actividades próximas", "Restricciones", "Compromisos semanales"] },
+      { id: "s-curve", label: "Curva S", detail: "Plan operativo y ejecutado real por mes.", declaredStatus: "live", liveKeys: ["monthlyPlan"], sourceIds: ["source-xls", "source-june-works"] },
+      { id: "master-schedule", label: "Cronograma maestro", detail: "Paquetes, línea base, fin previsto y camino crítico.", declaredStatus: "live", liveKeys: ["workPackages"], sourceIds: ["source-mpp"], targetView: "cronologia" },
+      { id: "recovery-plan", label: "Plan de recuperación", detail: "Acciones propuestas y seguimiento de su ejecución.", declaredStatus: "partial", liveKeys: ["managementActions"], sourceIds: ["source-june-works"], pendingFields: ["Responsable", "Inicio", "Fin", "Evidencia", "Resultado"] },
+      { id: "lookahead", label: "Lookahead semanal", detail: "Espacio preparado para planificación de corto plazo.", declaredStatus: "ready", liveKeys: ["workPackages"], sourceIds: ["source-mpp"], pendingFields: ["Actividades próximas", "Restricciones", "Compromisos semanales"] },
     ],
     connections: [{ label: "Edificios", view: "edificios" }, { label: "Cronología", view: "cronologia" }, { label: "Informe de obra", view: "fuentes" }],
   },
@@ -1042,10 +1116,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Cada elemento del plano abre su ficha y queda enlazado con el inventario operativo y la documentación técnica.",
     sourceIds: ["source-dwg-implantacion", "source-mpp", "source-june-works"],
     modules: [
-      { id: "masterplan", label: "Plano general", detail: "Implantación visual y plano técnico DWG.", status: "live", sourceIds: ["source-dwg-implantacion"] },
-      { id: "building-layer", label: "Capa de edificios", detail: "77 edificios nombrados, posicionados y listos para actualizarse.", status: "live", sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "edificios" },
-      { id: "apartment-layer", label: "Capa de apartamentos", detail: "462 fichas operativas enlazadas con sus edificios.", status: "live", sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "viviendas" },
-      { id: "urban-layer", label: "Capas de urbanismo", detail: "Viales, estacionamientos, paisajismo, acceso y equipamientos.", status: "partial", sourceIds: ["source-dwg-implantacion", "source-june-works"], targetView: "urbanismo" },
+      { id: "masterplan", label: "Plano general", detail: "Implantación visual y plano técnico DWG.", declaredStatus: "live", liveKeys: ["buildings"], sourceIds: ["source-dwg-implantacion"] },
+      { id: "building-layer", label: "Capa de edificios", detail: "77 edificios nombrados, posicionados y listos para actualizarse.", declaredStatus: "live", liveKeys: ["buildings"], sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "edificios" },
+      { id: "apartment-layer", label: "Capa de apartamentos", detail: "462 fichas operativas enlazadas con sus edificios.", declaredStatus: "live", liveKeys: ["buildings"], sourceIds: ["source-dwg-implantacion", "source-mpp"], targetView: "viviendas" },
+      { id: "urban-layer", label: "Capas de urbanismo", detail: "Viales, estacionamientos, paisajismo, acceso y equipamientos.", declaredStatus: "partial", liveKeys: ["urbanismAreas"], sourceIds: ["source-dwg-implantacion", "source-june-works"], targetView: "urbanismo" },
     ],
     connections: [{ label: "Edificios", view: "edificios" }, { label: "Apartamentos", view: "viviendas" }, { label: "Urbanismo", view: "urbanismo" }],
   },
@@ -1055,10 +1129,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "La ficha de cada edificio concentra apartamentos, avance, desviaciones, incidencias y futuras evidencias.",
     sourceIds: ["source-mpp", "source-june-works", "source-xls"],
     modules: [
-      { id: "building-register", label: "Registro de 77 edificios", detail: "Avance, previsión y desviación por edificio.", status: "live", sourceIds: ["source-dwg-implantacion", "source-mpp"] },
-      { id: "disciplines", label: "Disciplinas", detail: "Superestructura, albañilería, instalaciones y acabados.", status: "partial", sourceIds: ["source-june-works", "source-mpp"], pendingFields: ["Avance por disciplina y edificio", "Fecha de corte"] },
-      { id: "materials", label: "Materiales y suministros", detail: "Pedidos vencidos y restricciones de producción.", status: "partial", sourceIds: ["source-june-works"], targetView: "proveedores", pendingFields: ["Pedido", "Proveedor", "Entrega comprometida", "Estado"] },
-      { id: "field-evidence", label: "Evidencias de campo", detail: "Espacio preparado para fotografías, actas e incidencias.", status: "ready", sourceIds: [], pendingFields: ["Fotografías", "Responsable", "Incidencias", "Acta semanal"] },
+      { id: "building-register", label: "Registro de 77 edificios", detail: "Avance, previsión y desviación por edificio.", declaredStatus: "live", liveKeys: ["buildings"], sourceIds: ["source-dwg-implantacion", "source-mpp"] },
+      { id: "disciplines", label: "Disciplinas", detail: "Superestructura, albañilería, instalaciones y acabados.", declaredStatus: "partial", liveKeys: ["constructionDisciplines"], sourceIds: ["source-june-works", "source-mpp"], pendingFields: ["Avance por disciplina y edificio", "Fecha de corte"] },
+      { id: "materials", label: "Materiales y suministros", detail: "Pedidos vencidos y restricciones de producción.", declaredStatus: "partial", liveKeys: ["procurementPackages"], sourceIds: ["source-june-works"], targetView: "proveedores", pendingFields: ["Pedido", "Proveedor", "Entrega comprometida", "Estado"] },
+      { id: "field-evidence", label: "Evidencias de campo", detail: "Espacio preparado para fotografías, actas e incidencias.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Fotografías", "Responsable", "Incidencias", "Acta semanal"] },
     ],
     connections: [{ label: "Apartamentos", view: "viviendas" }, { label: "Planificación", view: "planificacion" }, { label: "Proveedores", view: "proveedores" }],
   },
@@ -1068,10 +1142,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Cada apartamento admite nuevas disciplinas, responsables, incidencias, documentos y evidencias sin cambiar la interfaz.",
     sourceIds: ["source-mpp", "source-june-works"],
     modules: [
-      { id: "unit-progress", label: "Avance por apartamento", detail: "Seis apartamentos preparados en cada uno de los 77 edificios.", status: "live", sourceIds: ["source-dwg-implantacion", "source-mpp"] },
-      { id: "unit-disciplines", label: "Disciplinas interiores", detail: "Estructura preparada para albañilería, instalaciones y acabados.", status: "ready", sourceIds: [], pendingFields: ["Albañilería", "Electricidad", "Sanitaria", "Climatización", "Acabados"] },
-      { id: "unit-issues", label: "Incidencias y responsables", detail: "Responsable, criticidad, fecha objetivo y estado.", status: "ready", sourceIds: [], pendingFields: ["Responsable", "Incidencia", "Prioridad", "Fecha objetivo", "Estado"] },
-      { id: "unit-documents", label: "Documentación del apartamento", detail: "Espacio para planos, fotos, inspecciones y entrega.", status: "ready", sourceIds: [], pendingFields: ["Plano", "Fotografías", "Checklist", "Acta de entrega"] },
+      { id: "unit-progress", label: "Avance por apartamento", detail: "Seis apartamentos preparados en cada uno de los 77 edificios.", declaredStatus: "live", liveKeys: ["buildings"], sourceIds: ["source-dwg-implantacion", "source-mpp"] },
+      { id: "unit-disciplines", label: "Disciplinas interiores", detail: "Estructura preparada para albañilería, instalaciones y acabados.", declaredStatus: "ready", liveKeys: ["constructionDisciplines"], sourceIds: [], pendingFields: ["Albañilería", "Electricidad", "Sanitaria", "Climatización", "Acabados"] },
+      { id: "unit-issues", label: "Incidencias y responsables", detail: "Responsable, criticidad, fecha objetivo y estado.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Responsable", "Incidencia", "Prioridad", "Fecha objetivo", "Estado"] },
+      { id: "unit-documents", label: "Documentación del apartamento", detail: "Espacio para planos, fotos, inspecciones y entrega.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Plano", "Fotografías", "Checklist", "Acta de entrega"] },
     ],
     connections: [{ label: "Edificios", view: "edificios" }, { label: "Implantación", view: "implantacion" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1081,10 +1155,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Las capas del plano, avances y demoras se conectan con el informe de obra y quedan listas para nuevos desgloses.",
     sourceIds: ["source-dwg-implantacion", "source-xls", "source-june-works"],
     modules: [
-      { id: "urban-progress", label: "Avance físico-financiero", detail: "Ejecutado y plan general de urbanismo.", status: "live", sourceIds: ["source-xls"] },
-      { id: "urban-specialties", label: "Especialidades", detail: "Movimiento de tierra, agua, electricidad, viales y otros frentes.", status: "live", sourceIds: ["source-june-works"] },
-      { id: "urban-map-layers", label: "Capas del plano", detail: "Viales, estacionamientos, paisajismo, acceso y equipamientos.", status: "partial", sourceIds: ["source-dwg-implantacion"], pendingFields: ["Cantidad", "Avance", "Responsable", "Fecha objetivo"] },
-      { id: "urban-delays", label: "Demoras de inicio", detail: "Actividades con retrasos de 10 a 70 días.", status: "live", sourceIds: ["source-june-works"], targetView: "planificacion" },
+      { id: "urban-progress", label: "Avance físico-financiero", detail: "Ejecutado y plan general de urbanismo.", declaredStatus: "live", liveKeys: ["urbanismAreas"], sourceIds: ["source-xls"] },
+      { id: "urban-specialties", label: "Especialidades", detail: "Movimiento de tierra, agua, electricidad, viales y otros frentes.", declaredStatus: "live", liveKeys: ["urbanismReportAreas"], sourceIds: ["source-june-works"] },
+      { id: "urban-map-layers", label: "Capas del plano", detail: "Viales, estacionamientos, paisajismo, acceso y equipamientos.", declaredStatus: "partial", liveKeys: ["urbanismAreas"], sourceIds: ["source-dwg-implantacion"], pendingFields: ["Cantidad", "Avance", "Responsable", "Fecha objetivo"] },
+      { id: "urban-delays", label: "Demoras de inicio", detail: "Actividades con retrasos de inicio documentados.", declaredStatus: "live", liveKeys: ["delayedUrbanismStarts"], sourceIds: ["source-june-works"], targetView: "planificacion" },
     ],
     connections: [{ label: "Implantación", view: "implantacion" }, { label: "Planificación", view: "planificacion" }, { label: "Informe de obra", view: "fuentes" }],
   },
@@ -1094,10 +1168,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Reservas, expedientes, contratos y morosidad quedan conectados con la presentación comercial de cada corte.",
     sourceIds: ["source-june-sales", "source-june-consolidated", "source-june-pdf"],
     modules: [
-      { id: "reservations", label: "Reservas y producto", detail: "Fases, modelos y ubicación de las reservas activas.", status: "live", sourceIds: ["source-june-sales"] },
-      { id: "linking", label: "Vinculación documental", detail: "Depuración, documentos, firma y vinculación.", status: "live", sourceIds: ["source-june-sales"] },
-      { id: "collections", label: "Cobranza", detail: "Contratos al día, pendientes y vencidos.", status: "live", sourceIds: ["source-june-sales", "source-june-consolidated"] },
-      { id: "customer-files", label: "Expedientes de clientes", detail: "Estructura preparada para abrir el expediente autorizado de cada cliente.", status: "ready", sourceIds: [], pendingFields: ["Cliente", "Apartamento", "Contrato", "Cobros", "Documentos"] },
+      { id: "reservations", label: "Reservas y producto", detail: "Fases, modelos y ubicación de las reservas activas.", declaredStatus: "live", liveKeys: ["juneReport"], sourceIds: ["source-june-sales"] },
+      { id: "linking", label: "Vinculación documental", detail: "Depuración, documentos, firma y vinculación.", declaredStatus: "live", liveKeys: ["juneReport"], sourceIds: ["source-june-sales"] },
+      { id: "collections", label: "Cobranza", detail: "Contratos al día, pendientes y vencidos.", declaredStatus: "live", liveKeys: ["juneReport", "arrearsBreakdown"], sourceIds: ["source-june-sales", "source-june-consolidated"] },
+      { id: "customer-files", label: "Expedientes de clientes", detail: "Estructura preparada para abrir el expediente autorizado de cada cliente.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Cliente", "Apartamento", "Contrato", "Cobros", "Documentos"] },
     ],
     connections: [{ label: "Apartamentos", view: "viviendas" }, { label: "Finanzas", view: "metricas" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1107,12 +1181,12 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Presupuesto, costes, CxP, anticipos, balance y caja se mantienen separados por fuente y moneda.",
     sourceIds: ["source-june-finance", "source-antonely-june-finance", "source-may-cashflow", "source-june-consolidated", "source-budget-type-a", "source-june-deviation", "source-reprogrammed-flow-phase-1", "source-fiduciary-trial-balance", "source-fiduciary-balance-sheet", "source-fiduciary-income-accumulated", "source-fiduciary-income-monthly"],
     modules: [
-      { id: "budget-cost", label: "Presupuesto y costes", detail: "Control acumulado, ejecución mensual, 164 partidas tipo A y desviación de junio.", status: "live", sourceIds: ["source-june-finance", "source-antonely-june-finance", "source-budget-type-a", "source-june-deviation"] },
-      { id: "phase-1-work-flow", label: "Flujo de obra · Fase I", detail: "Real de diciembre a junio y proyección reprogramada hasta julio de 2027.", status: "live", sourceIds: ["source-reprogrammed-flow-phase-1"] },
-      { id: "payables", label: "Cuentas por pagar", detail: "Categorías, antigüedad, proveedores y facturas.", status: "live", sourceIds: ["source-antonely-june-finance"], targetView: "proveedores" },
-      { id: "advances", label: "Anticipos", detail: "26 anticipos y saldos pendientes.", status: "live", sourceIds: ["source-june-finance", "source-antonely-june-finance"] },
-      { id: "trust-balance", label: "Fideicomiso", detail: "Estados oficiales, resultados y conciliación con el control interno.", status: "live", sourceIds: ["source-fiduciary-trial-balance", "source-fiduciary-balance-sheet", "source-fiduciary-income-accumulated", "source-fiduciary-income-monthly", "source-june-finance", "source-antonely-june-finance"] },
-      { id: "cashflow", label: "Flujo de caja", detail: "Proyección y necesidades de financiación.", status: "live", sourceIds: ["source-june-finance", "source-may-cashflow"] },
+      { id: "budget-cost", label: "Presupuesto y costes", detail: "Control acumulado, ejecución mensual, 164 partidas tipo A y desviación de junio.", declaredStatus: "live", liveKeys: ["juneReport", "costBreakdown"], sourceIds: ["source-june-finance", "source-antonely-june-finance", "source-budget-type-a", "source-june-deviation"] },
+      { id: "phase-1-work-flow", label: "Flujo de obra · Fase I", detail: "Real de diciembre a junio y proyección reprogramada hasta julio de 2027.", declaredStatus: "live", liveKeys: ["reprogrammedFlowAudit"], sourceIds: ["source-reprogrammed-flow-phase-1"] },
+      { id: "payables", label: "Cuentas por pagar", detail: "Categorías, antigüedad, proveedores y facturas.", declaredStatus: "live", liveKeys: [["antonelyPayableCategories", "cxpAging"]], sourceIds: ["source-antonely-june-finance"], targetView: "proveedores" },
+      { id: "advances", label: "Anticipos", detail: "26 anticipos y saldos pendientes.", declaredStatus: "live", liveKeys: [["antonelyAdvances", "advances"]], sourceIds: ["source-june-finance", "source-antonely-june-finance"] },
+      { id: "trust-balance", label: "Fideicomiso", detail: "Estados oficiales, resultados y conciliación con el control interno.", declaredStatus: "live", liveKeys: ["fiduciaryStatementSummary", "fiduciaryBalanceSections"], sourceIds: ["source-fiduciary-trial-balance", "source-fiduciary-balance-sheet", "source-fiduciary-income-accumulated", "source-fiduciary-income-monthly", "source-june-finance", "source-antonely-june-finance"] },
+      { id: "cashflow", label: "Flujo de caja", detail: "Proyección y necesidades de financiación.", declaredStatus: "live", liveKeys: ["financialProjection"], sourceIds: ["source-june-finance", "source-may-cashflow"] },
     ],
     connections: [{ label: "Proveedores y facturas", view: "proveedores" }, { label: "Ventas y cobranza", view: "comercial" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1122,10 +1196,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Cada evento puede enlazarse con su documento, área responsable y revisión viva.",
     sourceIds: ["source-mpp", "source-xls", "source-june-consolidated", "source-june-works"],
     modules: [
-      { id: "cutoffs", label: "Cortes documentales", detail: "Fechas y versiones de las fuentes integradas.", status: "live", sourceIds: ["source-xls", "source-mpp", "source-june-consolidated"], targetView: "fuentes" },
-      { id: "milestones", label: "Hitos del cronograma", detail: "Línea base, previsión y eventos relevantes.", status: "live", sourceIds: ["source-mpp"], targetView: "planificacion" },
-      { id: "deliveries", label: "Entregas y compromisos", detail: "Estructura preparada para suministros y responsables.", status: "ready", sourceIds: [], pendingFields: ["Entrega", "Proveedor", "Responsable", "Fecha", "Estado"] },
-      { id: "decisions", label: "Registro de decisiones", detail: "Estructura preparada para acuerdos de Dirección.", status: "ready", sourceIds: [], pendingFields: ["Decisión", "Responsable", "Fecha", "Seguimiento"] },
+      { id: "cutoffs", label: "Cortes documentales", detail: "Fechas y versiones de las fuentes integradas.", declaredStatus: "live", liveKeys: ["dataSources"], sourceIds: ["source-xls", "source-mpp", "source-june-consolidated"], targetView: "fuentes" },
+      { id: "milestones", label: "Hitos del cronograma", detail: "Línea base, previsión y eventos relevantes.", declaredStatus: "live", liveKeys: ["timeline"], sourceIds: ["source-mpp"], targetView: "planificacion" },
+      { id: "deliveries", label: "Entregas y compromisos", detail: "Estructura preparada para suministros y responsables.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Entrega", "Proveedor", "Responsable", "Fecha", "Estado"] },
+      { id: "decisions", label: "Registro de decisiones", detail: "Estructura preparada para acuerdos de Dirección.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Decisión", "Responsable", "Fecha", "Seguimiento"] },
     ],
     connections: [{ label: "Planificación", view: "planificacion" }, { label: "Proveedores", view: "proveedores" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1135,11 +1209,11 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "El maestro verificado abre cada proveedor, el listado financiero abre facturas y los comparativos conectan compras, ofertas y calendario.",
     sourceIds: ["source-supplier-contacts", "source-supplier-analysis", "source-procurement-comparison", "source-procurement-comparison-duplicate", "source-antonely-june-finance", "source-june-finance", "source-june-works"],
     modules: [
-      { id: "vendor-master", label: "Maestro de proveedores", detail: "67 empresas únicas, contactos, servicios y alertas de calidad.", status: "live", sourceIds: ["source-supplier-contacts", "source-supplier-analysis"] },
-      { id: "procurement-plan", label: "Plan de compras", detail: "14 paquetes, 58 ofertas y flujo mensual auditado.", status: "live", sourceIds: ["source-procurement-comparison", "source-procurement-comparison-duplicate"], targetView: "cronologia" },
-      { id: "vendor-invoices", label: "Facturas", detail: "86 facturas consolidadas desde 96 líneas contables.", status: "live", sourceIds: ["source-antonely-june-finance"] },
-      { id: "vendor-contracts", label: "Contratos y pedidos", detail: "Estructura preparada para documentos y condiciones.", status: "ready", sourceIds: [], pendingFields: ["Contrato", "Pedido", "Importe", "Plazo", "Documento"] },
-      { id: "vendor-deliveries", label: "Entregas", detail: "Estructura preparada para fechas, albaranes y alertas.", status: "ready", sourceIds: [], pendingFields: ["Entrega prevista", "Entrega real", "Albarán", "Incidencia"] },
+      { id: "vendor-master", label: "Maestro de proveedores", detail: "67 empresas únicas, contactos, servicios y alertas de calidad.", declaredStatus: "live", liveKeys: ["supplierDirectory"], sourceIds: ["source-supplier-contacts", "source-supplier-analysis"] },
+      { id: "procurement-plan", label: "Plan de compras", detail: "14 paquetes, 58 ofertas y flujo mensual auditado.", declaredStatus: "live", liveKeys: ["procurementPackages", "supplierComparisons"], sourceIds: ["source-procurement-comparison", "source-procurement-comparison-duplicate"], targetView: "cronologia" },
+      { id: "vendor-invoices", label: "Facturas", detail: "86 facturas consolidadas desde 96 líneas contables.", declaredStatus: "live", liveKeys: [["antonelyPayableInvoiceLines", "antonelyDetailTotals"]], sourceIds: ["source-antonely-june-finance"] },
+      { id: "vendor-contracts", label: "Contratos y pedidos", detail: "Estructura preparada para documentos y condiciones.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Contrato", "Pedido", "Importe", "Plazo", "Documento"] },
+      { id: "vendor-deliveries", label: "Entregas", detail: "Estructura preparada para fechas, albaranes y alertas.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Entrega prevista", "Entrega real", "Albarán", "Incidencia"] },
     ],
     connections: [{ label: "Edificios", view: "edificios" }, { label: "Finanzas", view: "metricas" }, { label: "Cronología", view: "cronologia" }],
   },
@@ -1149,11 +1223,11 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "Cada indicador y trámite queda preparado para abrir su evidencia, responsable, fecha y siguiente paso.",
     sourceIds: ["source-june-works", "source-june-consolidated", "source-june-pdf", "source-ifc-analysis"],
     modules: [
-      { id: "safety", label: "Seguridad y salud", detail: "Indicadores y hallazgos del informe, con responsable, fecha objetivo y evidencia de cierre.", status: "live", sourceIds: ["source-june-works"] },
-      { id: "permits", label: "Permisos", detail: "Matriz de entidades, referencias y estados.", status: "live", sourceIds: ["source-june-consolidated"] },
-      { id: "inspections", label: "Inspecciones", detail: "Estructura preparada para actas y no conformidades.", status: "ready", sourceIds: [], pendingFields: ["Acta", "Inspector", "Resultado", "Acción correctiva"] },
-      { id: "financing-control", label: "Gestiones financieras", detail: "Procesos y decisiones pendientes de financiación.", status: "partial", sourceIds: ["source-june-consolidated"], targetView: "metricas" },
-      { id: "ifc-compliance", label: "Cumplimiento IFC", detail: "Compromisos leídos del informe, con responsable, fecha objetivo, estado y evidencia.", status: "live", sourceIds: ["source-ifc-analysis"] },
+      { id: "safety", label: "Seguridad y salud", detail: "Indicadores y hallazgos del informe, con responsable, fecha objetivo y evidencia de cierre.", declaredStatus: "live", liveKeys: ["safetyMetrics", "safetyFindings"], sourceIds: ["source-june-works"] },
+      { id: "permits", label: "Permisos", detail: "Matriz de entidades, referencias y estados.", declaredStatus: "live", liveKeys: ["permits"], sourceIds: ["source-june-consolidated"] },
+      { id: "inspections", label: "Inspecciones", detail: "Estructura preparada para actas y no conformidades.", declaredStatus: "ready", liveKeys: [], sourceIds: [], pendingFields: ["Acta", "Inspector", "Resultado", "Acción correctiva"] },
+      { id: "financing-control", label: "Gestiones financieras", detail: "Procesos y decisiones pendientes de financiación.", declaredStatus: "partial", liveKeys: ["financingProcesses"], sourceIds: ["source-june-consolidated"], targetView: "metricas" },
+      { id: "ifc-compliance", label: "Cumplimiento IFC", detail: "Compromisos leídos del informe, con responsable, fecha objetivo, estado y evidencia.", declaredStatus: "live", liveKeys: ["ifcComplianceGroups"], sourceIds: ["source-ifc-analysis"] },
     ],
     connections: [{ label: "Planificación", view: "planificacion" }, { label: "Finanzas", view: "metricas" }, { label: "Centro de datos", view: "fuentes" }],
   },
@@ -1163,10 +1237,10 @@ const workspaceAreaConfigs: Partial<Record<View, WorkspaceAreaConfig>> = {
     description: "El repositorio conserva originales, responsables, cortes y cambios; cada nueva carga alimenta las vistas relacionadas.",
     sourceIds: dataSources.map((source) => source.id),
     modules: [
-      { id: "repository", label: "Repositorio documental", detail: "Archivos originales y descargas autorizadas.", status: "live", sourceIds: dataSources.map((source) => source.id) },
-      { id: "ingestion", label: "Carga y clasificación", detail: "Recepción, área, moneda, corte y responsable.", status: "live", sourceIds: [] },
-      { id: "normalization", label: "Normalización", detail: "Modelo único para actualizar todas las pantallas.", status: "live", sourceIds: [] },
-      { id: "history", label: "Historial y versiones", detail: "Cambios, archivos y procedencia de cada revisión.", status: "live", sourceIds: [] },
+      { id: "repository", label: "Repositorio documental", detail: "Archivos originales y descargas autorizadas.", declaredStatus: "live", liveKeys: ["dataSources"], sourceIds: dataSources.map((source) => source.id) },
+      { id: "ingestion", label: "Carga y clasificación", detail: "Recepción, área, moneda, corte y responsable.", declaredStatus: "live", liveKeys: ["*"], sourceIds: [] },
+      { id: "normalization", label: "Normalización", detail: "Modelo único para actualizar todas las pantallas.", declaredStatus: "live", liveKeys: ["*"], sourceIds: [] },
+      { id: "history", label: "Historial y versiones", detail: "Cambios, archivos y procedencia de cada revisión.", declaredStatus: "live", liveKeys: ["*"], sourceIds: [] },
     ],
     connections: [{ label: "Resumen ejecutivo", view: "resumen" }, { label: "Cronología", view: "cronologia" }, { label: "Agente IA", view: "agente" }],
   },
@@ -1383,6 +1457,24 @@ const profileFocus: Record<UserArea, { title: string; detail: string; view: View
   },
 };
 
+/**
+ * La lista única de conciliaciones abiertas (lib/conciliaciones.ts), la
+ * misma que componen Sala operativa, informe y Agente IA en servidor.
+ * Resumen, Finanzas y Centro de datos cuentan y listan esto, no un
+ * subconjunto propio.
+ */
+function unifiedReconciliations(canAccessFinance: boolean) {
+  return buildUnifiedReconciliations(
+    {
+      june: juneDataQualityIssues,
+      procurement: procurementQualityIssues,
+      reprogrammedFlow: reprogrammedFlowQualityIssues,
+      fiduciary: fiduciaryStatementQualityIssues,
+    },
+    canAccessFinance,
+  );
+}
+
 function operationalAlerts(
   canAccessFinance: boolean,
   userArea: UserArea,
@@ -1423,7 +1515,7 @@ function operationalAlerts(
       severity: "medium",
       label: "COBRANZA",
       title: `${juneReport.collections.overdue} clientes con importes vencidos`,
-      detail: "Corte comercial actualizado al 06/07/2026",
+      detail: `Corte comercial ${juneReport.collections.cutoff}`,
       view: "comercial",
     },
     {
@@ -1431,8 +1523,8 @@ function operationalAlerts(
       area: "direccion",
       severity: "low",
       label: "DATOS",
-      title: `${juneDataQualityIssues.length} conciliaciones abiertas`,
-      detail: "Las fuentes contradictorias permanecen visibles y trazadas",
+      title: `${unifiedReconciliations(canAccessFinance).length} conciliaciones abiertas`,
+      detail: "Las mismas que listan Finanzas, Sala operativa y Centro de datos; sin corrección silenciosa",
       view: "fuentes",
     },
   ];
@@ -1463,7 +1555,25 @@ function synchronizeDerivedDashboardState() {
     projectSnapshot.urbanismProgress,
   );
   urbanismAreas.splice(0, urbanismAreas.length, ...reconciledUrbanismAreas);
-  projectSnapshot.forecastFinish = projectDateForDisplay(projectSnapshot.forecastFinish);
+  // Una sola fecha de fin en todas las pantallas y desviación calculada
+  // desde la línea base (lib/project-finish.ts): Resumen, Planificación,
+  // Cronología y el paquete final ya no guardan copias que divergen.
+  const projectFinish = resolveProjectFinish(projectSnapshot);
+  projectSnapshot.forecastFinish = projectFinish.forecastFinish;
+  projectSnapshot.baselineFinish = projectFinish.baselineFinish;
+  projectSnapshot.deviationDays = projectFinish.deviationDays;
+  workPackages.splice(
+    0,
+    workPackages.length,
+    ...reconcileWorkPackagesWithProjectFinish(workPackages, projectSnapshot),
+  );
+  timeline.splice(
+    0,
+    timeline.length,
+    ...reconcileTimelineWithProjectFinish(timeline, projectSnapshot),
+  );
+  projectSnapshot.workPackages = workPackages;
+  projectSnapshot.timeline = timeline;
   buildings.forEach((building) => {
     building.forecastFinish = projectDateForDisplay(building.forecastFinish);
     syncUnitsWithBuildingPhases(building);
@@ -1661,7 +1771,9 @@ const automationKindLabels: Record<string, string> = {
 };
 
 function financialQualityIssues() {
-  return [...juneDataQualityIssues, ...fiduciaryStatementQualityIssues];
+  // Finanzas lista la lista única completa, no sólo junio+fiduciaria:
+  // el contador coincide con Resumen, Sala operativa y Centro de datos.
+  return unifiedReconciliations(true);
 }
 
 const defaultUploadArea: Record<View, UploadArea> = {
@@ -2060,6 +2172,15 @@ function Header({
   onInstall: () => void;
 }) {
   const label = navItems.find((item) => item.id === view)?.label;
+  const provenance = useContext(ProvenanceContext);
+  const latestData = latestDataReading(provenance, liveSync.latestEvent);
+  const syncText = syncRibbonText({
+    status: liveSync.status,
+    online,
+    revision: liveSync.revision,
+    provenance,
+    latestEvent: liveSync.latestEvent,
+  });
   return (
     <header className="topbar">
       <div>
@@ -2105,20 +2226,20 @@ function Header({
           title={
             project.demo
               ? `Corte documental ${project.cutoff}`
-              : liveSync.latestEvent?.message ?? "Sincronización automática de todas las cifras y gráficas"
+              : `${syncText.detail}${liveSync.latestEvent?.message ? ` Última revisión: ${liveSync.latestEvent.message}` : ""}`
           }
         >
           <span className="live-dot" />
           {project.demo
             ? `Corte documental · ${project.cutoff}`
             : !online
-              ? "Sin conexión · solo lectura"
+              ? `Sin conexión · solo lectura · ${syncText.lastDataLabel}`
             : liveSync.status === "connected"
-              ? `Tiempo real · v${liveSync.revision || "base"} · 5 s`
+              ? `Sincronizado · v${liveSync.revision || "base"} · ${latestData ? latestData.label : "sin datos vivos publicados"}`
               : liveSync.status === "syncing"
                 ? "Sincronizando datos…"
                 : liveSync.status === "error"
-                  ? `Sin sincronizar · v${liveSync.revision || "base"} · reintentando cada 5 s`
+                  ? `Sin sincronizar · v${liveSync.revision || "base"} · reintentando cada 5 s · ${syncText.lastDataLabel}`
                   : "Reconectando datos…"}
         </div>
         <button className="button secondary" onClick={onAsk} disabled={project.demo || !online}>
@@ -2163,14 +2284,18 @@ function sourceRequiresFinance(source: (typeof dataSources)[number]) {
 
 function sourceWorkspaceDetail(source: (typeof dataSources)[number]): WorkspaceDetail {
   const governance = sourceGovernance[source.id];
+  const cutoffTime = parseCutoffDate(source.declaredCutoff);
+  const ageDays = cutoffTime === null ? null : ageDaysFor(cutoffTime);
   return {
     id: `source-${source.id}`,
     kicker: source.kind,
     title: source.file,
-    summary: `Documento con corte ${source.declaredCutoff}. ${source.records}.`,
-    status: source.status === "validada" ? "live" : "observed",
+    summary: `Documento de la base integrada con corte ${source.declaredCutoff}. ${source.records}.`,
+    status: "observed",
+    statusNote: `Base integrada · corte ${formatCutoffDisplay(source.declaredCutoff)}${ageDays === null ? "" : ` · ${describeAgeDays(ageDays)}`}${source.status === "validada" ? " · validada en su corte" : " · observada"}. No acredita por sí sola un dato vivo actual.`,
     metrics: [
       { label: "Corte declarado", value: source.declaredCutoff },
+      ...(ageDays === null ? [] : [{ label: "Antigüedad del corte", value: `${ageDays} días` }]),
       { label: "Guardado", value: source.savedAt },
       { label: "Contenido", value: source.records },
       ...(governance ? [{ label: "Jerarquía", value: governance.authority }, { label: "Alcance", value: governance.scope }] : []),
@@ -2194,6 +2319,7 @@ function AreaWorkspaceDock({
 }) {
   const config = workspaceAreaConfigs[view];
   const workspace = useContext(WorkspaceDetailContext);
+  const provenance = useContext(ProvenanceContext);
   if (!config) return null;
   const sources = config.sourceIds
     .map((id) => dataSources.find((source) => source.id === id))
@@ -2212,7 +2338,19 @@ function AreaWorkspaceDock({
       </div>
       <div className="area-workspace-layout">
         <div className="workspace-module-grid">
-          {config.modules.map((module) => (
+          {config.modules.map((module) => {
+            // Etiqueta calculada desde procedencia y corte reales: una raíz
+            // nunca publicada (o solo en parte) ya no se presenta como
+            // «Datos vivos» por un texto fijo en el código.
+            const moduleStatus = computeModuleStatus({
+              declaredStatus: module.declaredStatus,
+              liveKeys: module.liveKeys,
+              provenance,
+              sourceCutoffs: module.sourceIds
+                .map((id) => dataSources.find((source) => source.id === id)?.declaredCutoff)
+                .filter((cutoff): cutoff is string => Boolean(cutoff)),
+            });
+            return (
             <button
               type="button"
               key={module.id}
@@ -2222,7 +2360,8 @@ function AreaWorkspaceDock({
                 kicker: config.kicker,
                 title: module.label,
                 summary: module.detail,
-                status: module.status,
+                status: moduleStatus.status,
+                statusNote: `${moduleStatus.label}. ${moduleStatus.detail}`,
                 sourceIds: module.sourceIds,
                 pendingFields: module.pendingFields,
                 actions: [
@@ -2233,14 +2372,15 @@ function AreaWorkspaceDock({
                 ],
               })}
             >
-              <span className={`workspace-status ${module.status}`}>
-                {module.status === "live" ? "Datos vivos" : module.status === "partial" ? "Parcial" : module.status === "observed" ? "Observado" : "Preparado"}
+              <span className={`workspace-status ${moduleStatus.status}`}>
+                {moduleStatus.label}
               </span>
               <strong>{module.label}</strong>
               <small>{module.detail}</small>
               <em>Abrir ficha →</em>
             </button>
-          ))}
+            );
+          })}
         </div>
         <aside className="workspace-document-column">
           <div>
@@ -2329,6 +2469,7 @@ function WorkspaceDetailPanel({
           <button className="close-button" type="button" onClick={onClose} aria-label="Cerrar ficha">×</button>
         </header>
         <div className={`workspace-detail-state ${detail.status ?? "ready"}`}>{statusLabel}</div>
+        {detail.statusNote && <p className="workspace-detail-status-note" role="note">{detail.statusNote}</p>}
         {detail.metrics && detail.metrics.length > 0 && (
           <section className="workspace-detail-metrics">
             {detail.metrics.map((metric) => <span key={metric.label}><small>{metric.label}</small><strong>{metric.value}</strong></span>)}
@@ -2926,6 +3067,13 @@ function StatCard({
   const workspace = useContext(WorkspaceDetailContext);
   const provenance = useContext(ProvenanceContext);
   const link = statCardLinks[eyebrow];
+  const freshnessKeys = STAT_CARD_FRESHNESS_KEYS[eyebrow];
+  const freshness = freshnessKeys ? readFreshness(provenance, freshnessKeys) : null;
+  const detailStatus = !freshness || freshness.level === "fresh"
+    ? "live" as const
+    : freshness.level === "aging"
+      ? "partial" as const
+      : "observed" as const;
   if (workspace.enabled && link) {
     return (
       <button
@@ -2936,7 +3084,8 @@ function StatCard({
           kicker: "INDICADOR INTERACTIVO",
           title: eyebrow,
           summary: detail,
-          status: "live",
+          status: detailStatus,
+          statusNote: freshness ? freshness.label : undefined,
           metrics: [
             { label: "Valor actual", value },
             ...freshnessDetailMetrics(eyebrow, provenance),
@@ -2948,6 +3097,7 @@ function StatCard({
         <span>{eyebrow}<FreshnessDot eyebrow={eyebrow} /></span>
         <strong>{value}</strong>
         <small>{detail}</small>
+        <FreshnessWarning eyebrow={eyebrow} />
         <em>Abrir detalle →</em>
       </button>
     );
@@ -2957,6 +3107,7 @@ function StatCard({
       <span>{eyebrow}<FreshnessDot eyebrow={eyebrow} /></span>
       <strong>{value}</strong>
       <small>{detail}</small>
+      <FreshnessWarning eyebrow={eyebrow} />
     </article>
   );
 }
@@ -3963,12 +4114,14 @@ function Overview({
 
 function Planning() {
   const workspace = useContext(WorkspaceDetailContext);
+  const provenance = useContext(ProvenanceContext);
+  const scheduleFreshness = readFreshness(provenance, [["workPackages", "projectSnapshot"]]);
   return (
     <div className="view-stack">
       <section className="stat-grid wide">
         <StatCard eyebrow="Avance físico" value={`${number.format(projectSnapshot.overallProgress)}%`} detail={`Plan ${number.format(projectSnapshot.plannedProgress)}% · ${latestActualIsProvisional(monthlyPlan) ? "provisional, estimado con la cubicación" : "fuente viva"}`} tone="warn" />
         <StatCard eyebrow="Fin previsto" value={projectSnapshot.forecastFinish} detail={`${projectSnapshot.deviationDays >= 0 ? "+" : ""}${projectSnapshot.deviationDays} días frente a base`} tone="danger" />
-        <StatCard eyebrow="Paquetes" value={`${workPackages.length}`} detail="6 con avance registrado" />
+        <StatCard eyebrow="Paquetes" value={`${workPackages.length}`} detail={`${paquetesConAvance(workPackages)} con avance registrado`} />
         <StatCard eyebrow="Camino crítico" value={`${workPackages.filter((item) => item.critical).length} paquetes`} detail="Marcados como críticos en el MPP" tone="warn" />
       </section>
       <section className="panel schedule-card">
@@ -3980,8 +4133,9 @@ function Planning() {
           <div>
             <span className="section-kicker">CRONOGRAMA MAESTRO</span>
             <h3>Paquetes y desviaciones de fin</h3>
+            <p className="quality-note">{alcanceDisciplinasPlanificacion(projectSnapshot.masterPlanBuildingCount)}</p>
           </div>
-          <span className="data-note">MPP · guardado 14/07/2026</span>
+          <span className="data-note">MPP · {scheduleFreshness.cutoff ? `corte ${scheduleFreshness.cutoff} · ${scheduleFreshness.ageDays === null ? "" : describeAgeDays(scheduleFreshness.ageDays)}` : "sin procedencia viva: base integrada"}</span>
         </div>
         <div className="simple-table package-table">
           <div className="table-row table-head">
@@ -4002,7 +4156,7 @@ function Planning() {
                   { label: "Avance", value: `${number.format(item.progress)}%` },
                   { label: "Fin previsto", value: item.finish },
                   { label: "Línea base", value: item.baselineFinish },
-                  { label: "Desviación", value: `+${item.deviationDays} días` },
+                  { label: "Desviación", value: `${item.deviationDays >= 0 ? "+" : ""}${item.deviationDays} días` },
                 ],
                 sourceIds: ["source-mpp"],
                 actions: [{ label: "Abrir Cronología", view: "cronologia" }],
@@ -4012,7 +4166,7 @@ function Planning() {
               <span>{number.format(item.progress)}%</span>
               <span>{item.finish} / {item.baselineFinish}</span>
               <span className={item.deviationDays >= 14 ? "danger-text" : "warn-text"}>
-                +{item.deviationDays} días
+                {item.deviationDays >= 0 ? "+" : ""}{item.deviationDays} días
               </span>
             </button>
           ))}
@@ -4103,7 +4257,7 @@ function UnitDetailPanel({
           ))
         )}
       </section>
-      <p className="unit-live-note">Responsables, disciplinas e incidencias se actualizan desde el mismo modelo vivo que gobierna el porcentaje y el color del plano.</p>
+      <p className="unit-live-note">{NOTA_AVANCE_CONJUNTO_APARTAMENTOS}</p>
     </aside>
   );
 }
@@ -4158,6 +4312,7 @@ function BuildingsView({
         </div>
         <p className="section-intro">
           El porcentaje del edificio procede de la fuente vigente de avance; la cubicación tiene prioridad para el mismo corte.
+          {NOTA_AVANCE_CONJUNTO_APARTAMENTOS}
           Pulsa un apartamento para abrir su ficha y consultar los datos ya disponibles.
         </p>
         <div className="building-apartment-summary">
@@ -4217,7 +4372,7 @@ function BuildingsView({
       </section>
       <section className="report-grid">
         <article className="panel">
-          <div className="panel-heading"><div><span className="section-kicker">CONJUNTO DE 26 EDIFICIOS</span><h3>Avance por disciplina</h3></div></div>
+          <div className="panel-heading"><div><span className="section-kicker">EDIFICIOS EMPEZADOS</span><h3>Avance por disciplina</h3><p className="quality-note">{alcanceDisciplinasEdificios(buildings.filter((building) => building.progress > 0).length, projectSnapshot.masterPlanBuildingCount)}</p></div></div>
           <div className="rank-list compact">
             {constructionDisciplines.map((item) => (
               <button
@@ -4228,7 +4383,7 @@ function BuildingsView({
                   id: `discipline-${item.name}`,
                   kicker: "DISCIPLINA DEL CONJUNTO",
                   title: item.name,
-                  summary: "Avance consolidado de la disciplina en los 26 edificios integrados.",
+                  summary: alcanceDisciplinasEdificios(buildings.filter((building) => building.progress > 0).length, projectSnapshot.masterPlanBuildingCount),
                   status: "live",
                   metrics: [{ label: "Avance reportado", value: `${number.format(item.progress)}%` }],
                   sourceIds: ["source-june-works", "source-mpp"],
@@ -4288,12 +4443,12 @@ function HousingView() {
     <div className="view-stack">
       <section className="data-view-intro">
         <div><span className="section-kicker">{totalUnits} FICHAS VIVAS</span><h2>Apartamentos individuales</h2></div>
-        <p>Cada apartamento se crea o actualiza desde el modelo vivo. Su porcentaje determina automáticamente el estado y el color, salvo que exista un bloqueo explícito.</p>
+        <p>{NOTA_AVANCE_CONJUNTO_APARTAMENTOS} Su porcentaje determina automáticamente el estado y el color, salvo que exista un bloqueo explícito.</p>
       </section>
       <section className="stat-grid wide">
         <StatCard eyebrow="Apartamentos integrados" value={`${totalUnits}`} detail={`${unitsPerBuilding} de media por edificio`} />
         <StatCard eyebrow="Edificios relacionados" value={`${buildings.length}`} detail="Inventario generado desde datos vivos" />
-        <StatCard eyebrow="Dato disponible" value="Superestructura" detail="Avance y estado por apartamento" tone="good" />
+        <StatCard eyebrow="Dato disponible" value="Avance del conjunto" detail="El del edificio, sin diferenciación individual" tone="good" />
         <StatCard eyebrow="Próxima ampliación" value="5 áreas" detail="Instalaciones, acabados, incidencias y más" />
       </section>
       <section className="panel housing-explorer">
@@ -4355,8 +4510,9 @@ function CommercialView({ currency }: { currency: CurrencyCode }) {
     <div className="view-stack">
       <section className="data-view-intro">
         <div><span className="section-kicker">INFORME COMERCIAL · CORTE {juneReport.collections.cutoff}</span><h2>Ventas, vinculación y cobranza</h2></div>
-        <p>Selecciona un bloque para abrir su detalle. Todas las cifras siguen el último informe comercial publicado.</p>
+        <p>Selecciona un bloque para abrir su detalle. Todas las cifras siguen el último informe comercial publicado. {exchangeRateNote(currency)}.</p>
       </section>
+      <FreshnessBanner title="Ventas y cobranza" liveKeys={["juneReport"]} />
       <section className="stat-grid wide">
         <StatCard eyebrow="Reservas activas" value={`${juneReport.sales.active}`} detail={`${juneReport.sales.reservations} históricas · ${juneReport.sales.withdrawn} desistidas`} />
         <StatCard eyebrow="Fase I" value={`${juneReport.sales.phaseOneActive}`} detail={`${juneReport.sales.phaseOneSales}% del objetivo comercial`} tone="good" />
@@ -4614,9 +4770,9 @@ function UrbanismView() {
       </section>
       <section className="stat-grid wide">
         <StatCard eyebrow="Medición físico-financiera" value={`${number.format(projectSnapshot.urbanismProgress)}%`} detail={`Plan ${number.format(projectSnapshot.urbanismPlanned)}% · Excel`} tone="good" />
-        <StatCard eyebrow="Actividades terminadas" value="4%" detail="16 de 315 · informe de obra" tone="warn" />
+        <StatCard eyebrow="Actividades terminadas" value={`${number.format(porcentajeTerminadas(16, 315) ?? 0)}%`} detail="16 de 315 · informe de obra · conteo de actividades, no avance ponderado · indicador anterior sin procedencia viva" tone="warn" />
         <StatCard eyebrow="Mayor avance" value={`${number.format(topReportArea.progress)}%`} detail={topReportArea.name} />
-        <StatCard eyebrow="Arranques demorados" value={`${delayedUrbanismStarts.length}`} detail="10 a 70 días de retraso" tone="danger" />
+        <StatCard eyebrow="Arranques demorados" value={`${delayedUrbanismStarts.length}`} detail={delayedUrbanismStarts.length ? `${Math.min(...delayedUrbanismStarts.map((item) => item.days))} a ${Math.max(...delayedUrbanismStarts.map((item) => item.days))} días de retraso` : "Sin demoras registradas"} tone="danger" />
       </section>
       <section className="report-grid">
         <article className="panel">
@@ -4634,10 +4790,10 @@ function UrbanismView() {
           <span className="section-kicker">ESPECIALIDAD SELECCIONADA</span>
           <h3>{selectedReportArea.name}</h3>
           <strong>{number.format(selectedReportArea.progress)}%</strong>
-          <p>Progreso de actividades reportado en el informe de obra. Es distinto del indicador físico-financiero consolidado de 18,28%.</p>
+          <p>Progreso de actividades de esta especialidad, reportado en el informe de obra. El indicador físico-financiero consolidado de urbanismo es el KPI de arriba ({number.format(projectSnapshot.urbanismProgress)}%): otro alcance —consolidado ponderado de todo el urbanismo— y por eso no tiene que coincidir con cada especialidad ni con el conteo de actividades terminadas.</p>
           <div className="delay-preview">
-            <span>Mayor demora de inicio<strong>70 días</strong></span>
-            <span>Última demora registrada<strong>10 días</strong></span>
+            <span>Mayor demora de inicio<strong>{delayedUrbanismStarts.length ? `${Math.max(...delayedUrbanismStarts.map((item) => item.days))} días` : "—"}</strong></span>
+            <span>Menor demora registrada<strong>{delayedUrbanismStarts.length ? `${Math.min(...delayedUrbanismStarts.map((item) => item.days))} días` : "—"}</strong></span>
           </div>
         </article>
       </section>
@@ -4684,6 +4840,7 @@ function ControlView({ currency, canAccessFinance }: { currency: CurrencyCode; c
   // el último archivo que subió es el que manda (ver lib/safety-source.ts).
   const safetySource = describeSafetySource(provenance.safetyMetrics);
   const accidents = safetyMetrics.find((metric) => /accidente/i.test(metric.label))?.value;
+  const saltosHoras = saltosUnidadHorasSeguridad(safetyWeeklySeries);
   return (
     <div className="view-stack">
       <section className="data-view-intro">
@@ -4710,6 +4867,12 @@ function ControlView({ currency, canAccessFinance }: { currency: CurrencyCode; c
           <p className="governance-note safety-source-note" data-safety-source>
             {safetySource.sentence}
           </p>
+          {saltosHoras.map((salto) => (
+            <div className="callout warn" key={salto.semana} data-incidencia-horas-seguridad>
+              <strong>Incidencia de datos: salto de unidad en horas-persona</strong>
+              <p>La serie pasa de {number.format(salto.anterior)} horas semanales a {number.format(salto.actual)} en {salto.semana} (×{number.format(salto.factor)}). Parece un cambio de unidad —horas por persona frente a horas-persona del conjunto—, no un crecimiento real. La cifra se muestra tal como viene de la fuente, sin corregirla, hasta que el reporte declare la unidad de cada semana.</p>
+            </div>
+          ))}
           <section className="safety-grid">
             {safetyMetrics.map((metric) => (
               <button
@@ -4868,7 +5031,7 @@ function ControlView({ currency, canAccessFinance }: { currency: CurrencyCode; c
         <section className="financial-detail-stack">
           <article className="panel ifc-compliance-panel">
             <div className="panel-heading">
-              <div><span className="section-kicker">PRÉSTAMO IFC · ANÁLISIS 29/07/2026</span><h3>Matriz operativa de obligaciones</h3></div>
+              <div><span className="section-kicker">PRÉSTAMO IFC · {provenance.ifcComplianceGroups?.cutoff ? `CORTE ${formatCutoffDisplay(provenance.ifcComplianceGroups.cutoff)}` : "ANÁLISIS DE LA BASE INTEGRADA · 29/07/2026"}</span><h3>Matriz operativa de obligaciones</h3></div>
               <a className="button secondary" href="/data-center/julio-2026/informe-analisis-ifc-2026-07-29.pdf">Abrir informe</a>
             </div>
             <div className="ifc-compliance-grid">
@@ -4970,6 +5133,7 @@ function TimelineView() {
 
 function SuppliersView({ suppliers, onAdd, currency, canAccessFinance }: { suppliers: Supplier[]; onAdd: () => void; currency: CurrencyCode; canAccessFinance: boolean }) {
   const workspace = useContext(WorkspaceDetailContext);
+  const provenance = useContext(ProvenanceContext);
   const [payables, setPayables] = useState<PayablesDataset | null>(null);
   const [payablesError, setPayablesError] = useState("");
   const [supplierSearch, setSupplierSearch] = useState("");
@@ -5053,7 +5217,7 @@ function SuppliersView({ suppliers, onAdd, currency, canAccessFinance }: { suppl
       <section className="panel supplier-directory-panel">
         <div className="panel-heading">
           <div>
-            <span className="section-kicker">MAESTRO DE PROVEEDORES · 30/07/2026</span>
+            <span className="section-kicker">MAESTRO DE PROVEEDORES · {provenance.supplierDirectory?.cutoff ? `CORTE ${formatCutoffDisplay(provenance.supplierDirectory.cutoff)}` : "BASE INTEGRADA · 30/07/2026"}</span>
             <h3>Directorio operativo verificado</h3>
           </div>
           <a className="button secondary" href="/data-center/julio-2026/contactos-proveedores-araya.xls">Abrir archivo fuente</a>
@@ -5437,6 +5601,7 @@ function SuppliersView({ suppliers, onAdd, currency, canAccessFinance }: { suppl
 function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics: CustomMetric[]; onAdd: () => void; currency: CurrencyCode; latestFinanceEvent: LiveSyncState["latestEvent"] }) {
   const [section, setSection] = useState<"flujo" | "flujo_obra" | "presupuesto" | "cxp" | "anticipos" | "fideicomiso" | "control" | "detalle">("flujo");
   const workspace = useContext(WorkspaceDetailContext);
+  const provenance = useContext(ProvenanceContext);
   const rd = (value: number) => formatMoney(value, "DOP", currency);
   const rdMillions = (value: number) => formatMoneyMillions(value, "DOP", currency);
   const qualityIssues = financialQualityIssues();
@@ -5451,6 +5616,17 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
   const financePeriodLabel = latestFinanceCutoffMatch
     ? `${uploadArchiveMonthNames[Number(latestFinanceCutoffMatch[2]) - 1]?.toUpperCase() ?? juneReport.published} ${latestFinanceCutoffMatch[1]}`
     : juneReport.published.toUpperCase();
+  // Comprometido/disponible: no hay fuente que separe lo contratado u
+  // ordenado aún no ejecutado ni en CxP, así que el disponible no se puede
+  // calcular sin inventar el comprometido ni restar dos veces CxP/anticipos.
+  const financeCutoff = latestFinanceEvent?.area === "finanzas" ? latestFinanceEvent.cutoff : null;
+  const disponibleFinanzas = kpiDisponibleFinanzas({
+    presupuesto: { valor: juneReport.finance.budgetDop, corte: financeCutoff },
+    ejecutado: { valor: juneReport.finance.executedDop, corte: financeCutoff },
+    comprometido: { valor: null, corte: null },
+    cxp: { valor: juneReport.finance.cxpDop, corte: financeCutoff },
+    anticipos: { valor: juneReport.finance.advancesPendingDop, corte: financeCutoff },
+  });
   const fiduciaryCutoffLabel = /^\d{4}-\d{2}-\d{2}$/.test(fiduciaryStatementSummary.cutoff)
     ? formatReportDate(fiduciaryStatementSummary.cutoff)
     : fiduciaryStatementSummary.cutoff;
@@ -5460,17 +5636,38 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
         <div><span className="section-kicker">INFORME FINANCIERO · {financePeriodLabel}</span><h2>Presupuesto, caja y obligaciones</h2></div>
         <p>Los importes fuente se conservan en DOP y se muestran en {currency}. {exchangeRateNote(currency)}. Algunas secciones ya siguen el archivo más reciente; otras conservan el corte consolidado de {juneReport.published} hasta que llegue una fuente nueva.</p>
       </section>
+      <FreshnessBanner
+        title="Finanzas"
+        liveKeys={["juneReport", ["antonelyPayableCategories", "antonelyDetailTotals", "cxpAging"], "financialProjection"]}
+      />
       <section className="stat-grid wide">
         <StatCard eyebrow="Presupuesto de control" value={rdMillions(juneReport.finance.budgetDop)} detail={`${number.format((juneReport.finance.executedDop / juneReport.finance.budgetDop) * 100)}% ejecutado`} />
         <StatCard eyebrow="Coste acumulado" value={rdMillions(juneReport.finance.executedDop)} detail={`${rdMillions(juneReport.finance.juneExecutedDop)} en el último periodo`} />
         <StatCard eyebrow="Cuentas por pagar" value={rdMillions(juneReport.finance.cxpDop)} detail={`${number.format(cxpAging.find((item) => item.name === "Corriente")?.percent ?? 0)}% corriente`} tone="warn" />
         <StatCard eyebrow="Caja proyectada · dic" value={rdMillions(juneReport.finance.projectedCashDecemberDop)} detail="Requiere materializar financiación" tone="danger" />
+        <StatCard
+          eyebrow="Comprometido"
+          value="No disponible"
+          detail="Ninguna fuente separa lo contratado u ordenado aún no ejecutado ni en CxP"
+          tone="warn"
+        />
+        <StatCard
+          eyebrow="Disponible"
+          value={disponibleFinanzas.disponible === null ? "No disponible" : rdMillions(disponibleFinanzas.disponible)}
+          detail={disponibleFinanzas.disponible === null
+            ? "Presupuesto − ejecutado − comprometido − CxP − anticipos: falta el comprometido, no se inventa un cero"
+            : `Corte ${disponibleFinanzas.corte}`}
+          tone="warn"
+        />
       </section>
+      <p className="quality-note">
+        Componentes del disponible{financeCutoff ? ` · corte ${financeCutoff}` : ` · corte consolidado ${juneReport.cutoff}`}: presupuesto {rdMillions(juneReport.finance.budgetDop)}, ejecutado {rdMillions(juneReport.finance.executedDop)}, cuentas por pagar {rdMillions(juneReport.finance.cxpDop)} y anticipos pendientes {rdMillions(juneReport.finance.advancesPendingDop)}. «Por ejecutar» (presupuesto − ejecutado) no es el disponible: no resta compromisos, CxP ni anticipos.
+      </p>
       <section className="report-tabs finance-tabs">
         {[
-          { id: "flujo", label: "Flujo de caja", detail: "Jul–Dic 2026" },
+          { id: "flujo", label: "Flujo de caja", detail: financialProjection.length ? `${financialProjection[0].month}–${financialProjection[financialProjection.length - 1].month}` : "Sin proyección" },
           { id: "flujo_obra", label: "Flujo de obra", detail: "Fase I · reprogramado" },
-          { id: "presupuesto", label: "Presupuesto y desviación", detail: "Tipo A · jun-26" },
+          { id: "presupuesto", label: "Presupuesto y desviación", detail: `Tipo A · ${juneReport.published}` },
           { id: "cxp", label: "Cuentas por pagar", detail: rdMillions(juneReport.finance.cxpDop) },
           { id: "anticipos", label: "Anticipos", detail: rdMillions(juneReport.finance.advancesPendingDop) },
           { id: "fideicomiso", label: "Fideicomiso", detail: rdMillions(fiduciaryStatementSummary.balance.assetsDop) },
@@ -5613,7 +5810,7 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
           </article>
 
           <article className="panel">
-            <div className="panel-heading"><div><span className="section-kicker">CALIDAD DE LA FUENTE</span><h3>Incidencias y reglas de lectura</h3></div><span className="count-badge">{reprogrammedFlowQualityIssues.length}</span></div>
+            <div className="panel-heading"><div><span className="section-kicker">CALIDAD DE LA FUENTE</span><h3>Incidencias del flujo reprogramado</h3></div><span className="count-badge">{reprogrammedFlowQualityIssues.length} de {qualityIssues.length} conciliaciones</span></div>
             <div className="quality-grid">
               {reprogrammedFlowQualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
             </div>
@@ -5650,6 +5847,28 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
                 ))}
               </div>
             </div>
+            {(() => {
+              const discrepancia = discrepanciaPresupuestoTipoA({
+                actualizadoComparativo: typeABudgetSummary.updatedPerBuildingDop,
+                actualizadoDesviacion: juneDeviationSummary.updatedPerBuildingDop,
+                variacionPorEdificio: juneDeviationSummary.differencePerBuildingDop,
+                impactoPonderado: juneDeviationSummary.weightedProjectImpactDop,
+              });
+              if (!discrepancia.discrepa && !discrepancia.signoPonderadoContrario) return null;
+              return (
+                <div className="callout warn" data-discrepancia-tipo-a>
+                  <strong>Discrepancia entre documentos del presupuesto tipo A</strong>
+                  <p>
+                    El comparativo de presupuesto y la desviación mensual de abajo no dan el mismo presupuesto actualizado por edificio
+                    {discrepancia.diferenciaRelativaPct !== null ? ` (diferencia relativa del ${number.format(discrepancia.diferenciaRelativaPct)} %)` : ""}:
+                    son dos documentos distintos y cada bloque muestra el suyo, sin unificarlos a mano.
+                    {discrepancia.signoPonderadoContrario
+                      ? " El impacto ponderado del proyecto tiene signo contrario a la variación por edificio porque pondera cada partida por los edificios a los que se aplica —las partidas con ahorro se aplican a más edificios que las de sobrecoste—, no porque la variación por edificio sea negativa."
+                      : ""}
+                  </p>
+                </div>
+              );
+            })()}
             <p className="quality-note">Las {typeABudgetSummary.lineItemCount} partidas y sus análisis de precio unitario permanecen en el archivo original. Las fichas con sufijos (2) y (3) no se descartan: algunas son revisiones históricas con valores diferentes.</p>
           </article>
 
@@ -5683,7 +5902,7 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
           </article>
 
           <article className="panel">
-            <div className="panel-heading"><div><span className="section-kicker">CONTROL DE CALIDAD</span><h3>Incidencias detectadas en las nuevas fuentes</h3></div><span className="count-badge">{procurementQualityIssues.length}</span></div>
+            <div className="panel-heading"><div><span className="section-kicker">CONTROL DE CALIDAD</span><h3>Incidencias de compras y proveedores</h3></div><span className="count-badge">{procurementQualityIssues.length} de {qualityIssues.length} conciliaciones</span></div>
             <div className="quality-grid">
               {procurementQualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
             </div>
@@ -5943,7 +6162,7 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
                     <strong>{item.vendor}</strong><span>{item.reference}</span><span>{item.date}</span><span>{item.category}</span><span>{rd(item.granted)}</span><span>{rd(item.pending)}</span>
                   </div>
                 ))}
-                <div className="financial-detail-row total-row"><strong>Total</strong><span>{antonelyDetailTotals.advanceCount} documentos</span><span>30/06/2026</span><span>Fuente Antonely</span><span>{rd(antonelyDetailTotals.advanceGrantedDop)}</span><span>{rd(antonelyDetailTotals.advancePendingDop)}</span></div>
+                <div className="financial-detail-row total-row"><strong>Total</strong><span>{antonelyDetailTotals.advanceCount} documentos</span><span>{antonelyAdvances.reduce((latest, item) => ((parseCutoffDate(item.date) ?? 0) > (parseCutoffDate(latest) ?? 0) ? item.date : latest), "") || "sin fecha"}</span><span>Fuente Antonely</span><span>{rd(antonelyDetailTotals.advanceGrantedDop)}</span><span>{rd(antonelyDetailTotals.advancePendingDop)}</span></div>
               </div>
             </div>
           </article>
@@ -5977,8 +6196,9 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
 
       <section className="panel">
         <div className="panel-heading"><div><span className="section-kicker">CALIDAD DEL DATO</span><h3>Conciliaciones abiertas</h3></div><span className="count-badge">{qualityIssues.length}</span></div>
+        <p className="quality-note">La lista única completa: el mismo contador y las mismas observaciones que Resumen, Sala operativa y Centro de datos. Ninguna se resuelve ni se oculta aquí; quedan para decisión humana.</p>
         <div className="quality-grid">
-          {qualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
+          {qualityIssues.map((issue) => <article key={issue.id}><strong>{issue.title}</strong><p>{issue.detail}</p><small>{issue.source}</small></article>)}
         </div>
       </section>
 
@@ -5988,31 +6208,50 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
           <div className="panel-heading"><div><h3>Métricas físicas, temporales y financieras</h3></div><button className="button primary" onClick={onAdd}>Añadir métrica</button></div>
           <div className="metric-grid">
             {metrics.map((metric) => {
-              // metric-cubicacion ya se mostraba en vivo (referencia). Se
-              // extiende el mismo mecanismo a metric-physical y metric-schedule
-              // para que, igual que el resto del tablero, dejen de quedarse
-              // congeladas en su valor semilla mientras el resto de la app
-              // sigue el avance real del plan de Project.
+              // Las métricas semilla se derivan de los datos vivos cuando
+              // existe la misma magnitud en el panel (avance físico,
+              // cronograma, urbanismo y cubicaciones). Las que no tienen
+              // magnitud viva equivalente («Apartamento ejecutado» y las
+              // creadas a mano) se marcan como anteriores/base con su
+              // falta de corte, en vez de parecer actuales.
+              const derivedKeys: Record<string, readonly FreshnessKeySpec[]> = {
+                "metric-physical": [["monthlyPlan", "projectSnapshot"]],
+                "metric-schedule": [["projectSnapshot", "workPackages"]],
+                "metric-urban": ["urbanismAreas"],
+                "metric-cubicacion": ["cubicaciones"],
+              };
+              const liveKeys = derivedKeys[metric.id];
               const displayValue = metric.id === "metric-cubicacion"
                 ? rd(projectSnapshot.cubicacionesMeasured)
                 : metric.id === "metric-physical"
                   ? `${number.format(projectSnapshot.overallProgress)} ${metric.unit}`
                   : metric.id === "metric-schedule"
                     ? `${number.format(projectSnapshot.scheduleProgress)} ${metric.unit}`
-                    : `${metric.value} ${metric.unit}`;
+                    : metric.id === "metric-urban"
+                      ? `${number.format(projectSnapshot.urbanismProgress)} ${metric.unit}`
+                      : `${metric.value} ${metric.unit}`;
               const displayTarget = metric.id === "metric-cubicacion"
                 ? rd(projectSnapshot.cubicacionesAccounting)
                 : metric.id === "metric-physical"
                   ? `${number.format(projectSnapshot.plannedProgress)} ${metric.unit}`
-                  : `${metric.target} ${metric.unit}`;
+                  : metric.id === "metric-urban"
+                    ? `${number.format(projectSnapshot.urbanismPlanned)} ${metric.unit}`
+                    : `${metric.target} ${metric.unit}`;
               const displayTrend = metric.id === "metric-physical"
                 ? (projectSnapshot.overallProgress >= projectSnapshot.plannedProgress ? "up" : "down")
-                : metric.trend;
+                : metric.id === "metric-urban"
+                  ? (projectSnapshot.urbanismProgress >= projectSnapshot.urbanismPlanned ? "up" : "down")
+                  : metric.trend;
+              const freshness = liveKeys ? readFreshness(provenance, liveKeys) : null;
+              const freshnessNote = freshness
+                ? freshnessWarningText(freshness) ?? `Corte ${freshness.cutoff} · ${freshness.ageDays === null ? "" : describeAgeDays(freshness.ageDays)}`
+                : "⚠ Indicador anterior · base integrada sin corte registrado (histórico, no actual)";
               return (
                 <article className="metric-card" key={metric.id}>
                   <div className="metric-card-head"><span>{metric.owner}</span><i className={`trend ${displayTrend}`}>{displayTrend === "up" ? "↗" : displayTrend === "down" ? "↘" : "→"}</i></div>
                   <h4>{metric.name}</h4><strong>{displayValue}</strong>
-                  <div className="metric-target"><span>Referencia {displayTarget}</span></div>
+                  <div className="metric-target"><span>Referencia {displayTarget}{liveKeys ? "" : " (anterior)"}</span></div>
+                  <small className="freshness-warning" role="note">{freshnessNote}</small>
                 </article>
               );
             })}
@@ -8094,17 +8333,17 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
       </div>
       {summary.total > 0 && (
         <div className="processing-overview">
-          <span><strong>{pendingReview}</strong>Pendientes de revisión</span>
+          <span><strong>{pendingReview}</strong>Archivos pendientes de revisión</span>
           <span><strong>{synchronized}</strong>Sincronizados</span>
-          <span><strong>{observed}</strong>Observados / rechazados</span>
+          <span><strong>{observed}</strong>Archivos observados / rechazados</span>
           <span><strong>{averageProgress}%</strong>Progreso medio</span>
         </div>
       )}
       <div className="review-filter-tabs" role="tablist" aria-label="Filtrar expedientes">
         <button type="button" className={filter === "mine" ? "active" : ""} onClick={() => setFilter("mine")}>Mis cargas · {myUploadCount}</button>
-        <button type="button" className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Por validar · {pendingReview}</button>
+        <button type="button" className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Archivos por validar · {pendingReview}</button>
         <button type="button" className={filter === "integrated" ? "active" : ""} onClick={() => setFilter("integrated")}>Integrados · {synchronized}</button>
-        <button type="button" className={filter === "observed" ? "active" : ""} onClick={() => setFilter("observed")}>Observados · {observed}</button>
+        <button type="button" className={filter === "observed" ? "active" : ""} onClick={() => setFilter("observed")}>Archivos observados · {observed}</button>
         <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Todos · {summary.active}</button>
         {summary.deleted > 0 && (
           <button type="button" className={filter === "deleted" ? "active" : ""} onClick={() => setFilter("deleted")}>Eliminados · {summary.deleted}</button>
@@ -8371,12 +8610,19 @@ function SourcesView({
   const visibleSources = canAccessFinance
     ? dataSources
     : dataSources.filter((source) => !sourceRequiresFinance(source));
-  const visibleIssues = canAccessFinance
-    ? [...juneDataQualityIssues, ...procurementQualityIssues, ...reprogrammedFlowQualityIssues, ...fiduciaryStatementQualityIssues]
-    : juneDataQualityIssues.filter((issue) => !/presupuesto|pagar|coste|anticipo|inter[eé]s/i.test(issue.title));
+  // La lista única de conciliaciones, la misma de Resumen, Finanzas y
+  // Sala operativa (sin permiso financiero, detalle económico redactado).
+  const visibleIssues = unifiedReconciliations(canAccessFinance);
   // dataAuthorityMatrix ya llega con el texto de decisión/status en vivo:
   // synchronizeDerivedDashboardState() lo sincroniza centralmente para que
   // cualquier otra pantalla que lo lea también lo vea al día, no solo esta.
+  const latestSourceCutoff = visibleSources
+    .map((source) => ({ cutoff: source.declaredCutoff, timestamp: parseCutoffDate(source.declaredCutoff) }))
+    .filter((item): item is { cutoff: string; timestamp: number } => item.timestamp !== null)
+    .sort((a, b) => b.timestamp - a.timestamp)[0];
+  const latestSourceAgeDays = latestSourceCutoff
+    ? ageDaysFor(latestSourceCutoff.timestamp)
+    : null;
   const visibleAuthorityMatrix = dataAuthorityMatrix.filter((item) => {
     const source = dataSources.find((candidate) => candidate.id === item.primarySourceId);
     return canAccessFinance || !source || !sourceRequiresFinance(source);
@@ -8434,8 +8680,15 @@ function SourcesView({
       <section className="stat-grid wide">
         <StatCard eyebrow="Fuentes visibles" value={`${visibleSources.length}`} detail={canAccessFinance ? "Repositorio completo autorizado" : "Documentación operativa autorizada"} />
         <StatCard eyebrow="Datos gobernados" value={`${visibleAuthorityMatrix.length}`} detail="Indicadores con fuente principal y regla de prevalencia" />
-        <StatCard eyebrow="Alertas de calidad" value={`${visibleIssues.length}`} detail="Visibles según permisos y sin corrección silenciosa" tone="warn" />
-        <StatCard eyebrow="Corte declarado" value="30/06/2026" detail="Fecha tomada de los archivos" />
+        <StatCard eyebrow="Conciliaciones abiertas" value={`${visibleIssues.length}`} detail="La lista única: igual en Resumen, Finanzas y Sala operativa" tone="warn" />
+        <StatCard eyebrow="Corte más reciente" value={latestSourceCutoff ? formatCutoffDisplay(latestSourceCutoff.cutoff) : "Sin corte"} detail={latestSourceAgeDays === null ? "Ninguna fuente visible declara corte" : `Corte más reciente entre fuentes visibles · ${describeAgeDays(latestSourceAgeDays)}`} />
+      </section>
+      <section className="panel">
+        <div className="panel-heading"><div><span className="section-kicker">CALIDAD DEL DATO</span><h3>Conciliaciones abiertas</h3></div><span className="count-badge">{visibleIssues.length}</span></div>
+        <p className="quality-note">Observaciones entre fuentes pendientes de decisión humana. No son archivos observados: la bandeja documental de abajo cuenta expedientes y propuestas, otra cosa.</p>
+        <div className="quality-grid">
+          {visibleIssues.map((issue) => <article key={issue.id}><strong>{issue.title}</strong><p>{issue.detail}</p><small>{issue.source}</small></article>)}
+        </div>
       </section>
       {discoveredSections.length > 0 && (
         <section className="panel discovered-sections">
@@ -8621,14 +8874,20 @@ function AgentPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: trimmed, currency }),
       });
-      const payload = (await response.json()) as { answer?: string; error?: string; mode?: string };
+      const payload = (await response.json()) as { answer?: string; error?: string; mode?: string; liveDataWarning?: string };
+      const answer = payload.answer ?? payload.error ?? "No he podido resolver la consulta.";
       setMessages((current) => [
         ...current,
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          text: payload.answer ?? payload.error ?? "No he podido resolver la consulta.",
+          // El aviso va también en el texto (para quien consuma la API);
+          // en el chat se pinta como banda y se retira del cuerpo.
+          text: payload.liveDataWarning && answer.startsWith(payload.liveDataWarning)
+            ? answer.slice(payload.liveDataWarning.length).trimStart()
+            : answer,
           mode: payload.mode,
+          liveDataWarning: payload.liveDataWarning,
         },
       ]);
     } catch {
@@ -8707,6 +8966,9 @@ function AgentPanel({
       <div className="messages">
         {messages.map((message) => (
           <div className={`message ${message.role}`} key={message.id}>
+            {message.liveDataWarning && (
+              <p className="agent-base-warning" role="alert">{message.liveDataWarning}</p>
+            )}
             <div>{message.text}</div>
             {message.role === "assistant" && (
               <small>{message.mode === "openai-terra" ? "Análisis avanzado · Terra" : message.mode === "openai-luna" ? "Asistente eficiente · Luna" : message.mode === "file-registry" ? "Registro documental" : "Motor de datos de fuentes"}</small>
@@ -9042,7 +9304,7 @@ function DirectionReport({
               <article><span>Avance real</span><strong>{number.format(reportExecutive?.physicalActual ?? juneReport.physical.actual)}%</strong><small>Ejecución física</small></article>
               <article><span>Plan KPI</span><strong>{number.format(reportExecutive?.kpiPlan ?? juneReport.physical.planned)}%</strong><small>Objetivo documentado</small></article>
               <article className="danger"><span>Desviación</span><strong>{number.format(reportExecutive?.deviationPoints ?? juneReport.physical.gap)} pp</strong><small>Brecha documentada al corte</small></article>
-              <article className="warn"><span>Previsión de plazo</span><strong>+{reportExecutive?.forecastDeviationDays ?? juneReport.physical.mppDelayDays} días</strong><small>Fin previsto {reportExecutive?.forecastFinish ?? projectSnapshot.forecastFinish}</small></article>
+              <article className="warn"><span>Previsión de plazo</span><strong>{(() => { const finish = resolveProjectFinish(reportExecutive ?? projectSnapshot); return `${finish.deviationDays >= 0 ? "+" : ""}${finish.deviationDays} días`; })()}</strong><small>Fin previsto {reportExecutive?.forecastFinish ?? projectSnapshot.forecastFinish}</small></article>
               <article><span>Alcance integrado</span><strong>{reportExecutive?.integratedBuildings ?? projectSnapshot.buildingCount} / {projectSnapshot.masterPlanBuildingCount}</strong><small>Edificios en datos / plano</small></article>
               <article><span>Apartamentos</span><strong>{reportExecutive?.apartments ?? projectSnapshot.unitCount}</strong><small>Vinculados a edificios integrados</small></article>
             </div>
@@ -9215,7 +9477,7 @@ function DirectionReport({
           <section className="report-section report-actions-section">
             <div className="report-section-heading">
               <div><span>{nextSection()} · DECISIONES DE DIRECCIÓN</span><h2>Acciones prioritarias y calidad de datos</h2></div>
-              <small>{archived?.reconciliationSummary.total ?? juneDataQualityIssues.length} conciliaciones abiertas</small>
+              <small>{archived?.reconciliationSummary.total ?? unifiedReconciliations(true).length} conciliaciones abiertas</small>
             </div>
             <ol className="report-actions-list">
               {reportManagementActions.map((action, index) => <li key={action}><b>{String(index + 1).padStart(2, "0")}</b><span>{action}</span></li>)}
@@ -9951,7 +10213,7 @@ export function DashboardClient({
   useEffect(() => {
     const handleOnline = () => {
       setOnline(true);
-      setNotice("Conexión recuperada · sincronización en tiempo real reactivada.");
+      setNotice("Conexión recuperada · sincronización reactivada; la cinta muestra la antigüedad del último dato.");
     };
     const handleOffline = () => {
       setOnline(false);
@@ -10742,6 +11004,21 @@ export function DashboardClient({
     window.dispatchEvent(new CustomEvent("araya-control-room-updated"));
   }
 
+  const ribbonText = syncRibbonText({
+    status: liveSync.status,
+    online,
+    revision: liveSync.revision,
+    provenance: liveProvenance,
+    latestEvent: liveSync.latestEvent,
+  });
+  const sidebarText = sidebarSyncLabel({
+    status: liveSync.status,
+    online,
+    revision: liveSync.revision,
+    provenance: liveProvenance,
+    latestEvent: liveSync.latestEvent,
+  });
+
   function content() {
     if (view === "usuarios" && currentUser.role === "admin") {
       return (
@@ -10957,15 +11234,9 @@ export function DashboardClient({
           })}
         </nav>
         <div className="sidebar-foot">
-          <span><i className="live-dot" /> {activeProjectId === "araya" ? "Datos vivos conectados" : "Fuentes integradas"}</span>
+          <span><i className="live-dot" /> {activeProjectId === "araya" ? sidebarText.title : "Fuentes integradas"}</span>
           <small>
-            {activeProjectId === "araya"
-              ? liveSync.status === "connected"
-                ? `Versión ${liveSync.revision || "base"} · refresco cada 5 s`
-                : liveSync.status === "error"
-                  ? `Sin sincronizar · se muestra la versión ${liveSync.revision || "base"} · reintentando cada 5 s`
-                  : "Reconectando sincronización…"
-              : "Proyecto demo · datos simulados"}
+            {activeProjectId === "araya" ? sidebarText.detail : "Proyecto demo · datos simulados"}
           </small>
         </div>
       </aside>
@@ -11051,29 +11322,13 @@ export function DashboardClient({
         {activeProjectId === "araya" && (
           <div className={`live-data-ribbon ${online ? liveSync.status : "offline"}`} role="status" aria-live="polite">
             <span className="live-dot" />
-            <strong>{!online
-              ? "Modo sin conexión · solo lectura"
-              : liveSync.status === "connected"
-                ? "Centro de Control sincronizado"
-                : liveSync.status === "syncing"
-                  ? "Sincronizando datos…"
-                  : liveSync.status === "error"
-                    ? "Revisión no aplicada"
-                    : "Reconectando datos…"}</strong>
-            <span>{!online
-              ? "Puedes consultar la última copia protegida. Cargas, informes y cambios se reactivarán al recuperar internet."
-              : liveSync.status === "connected"
-                ? "Gráficas, cifras, porcentajes, cronograma y avance se actualizan automáticamente cada 5 segundos."
-                : liveSync.status === "syncing"
-                  ? "Todavía no se ha aplicado la primera revisión viva; se muestra la base consolidada."
-                  : liveSync.status === "error"
-                    ? `Sin sincronizar · se muestra la revisión ${liveSync.revision ? `v${liveSync.revision}` : "base"} · reintentando cada 5 s`
-                    : "Esperando a recuperar la sincronización de datos."}</span>
+            <strong>{ribbonText.headline}</strong>
+            <span>{ribbonText.detail}</span>
             <em>
               {!online
                 ? offlineReady ? "Copia local preparada en este dispositivo" : "Conexión no disponible"
                 : liveSync.latestEvent?.sourceName
-                ? `Última fuente: ${liveSync.latestEvent.sourceName}${liveSync.latestEvent.cutoff ? ` · corte ${liveSync.latestEvent.cutoff}` : ""}`
+                ? `Última fuente: ${liveSync.latestEvent.sourceName}${liveSync.latestEvent.cutoff ? ` · corte ${formatCutoffDisplay(liveSync.latestEvent.cutoff)}` : ""}`
                 : "Base consolidada con trazabilidad por fuente, fecha y versión"}
             </em>
           </div>

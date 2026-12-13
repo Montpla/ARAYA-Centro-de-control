@@ -20,6 +20,11 @@ import {
 import { anchorDeclaredCutoff, applyProvisionalActual, clearTrailingMonthlyActualPlaceholders, currentPlannedProgress } from "./monthly-plan";
 import { deriveUrbanismMapAreas, reconcileGeneralUrbanism } from "./urbanism-map-progress";
 import { alignUnitsWithBuildingProgress, syncUnitsWithBuildingPhases, unitOverallProgress } from "./unit-progress";
+import {
+  reconcileTimelineWithProjectFinish,
+  reconcileWorkPackagesWithProjectFinish,
+  resolveProjectFinish,
+} from "./project-finish";
 
 export function materializeSpatialLiveData(values: LiveDataMap) {
   const buildings = compactLiveEntities(
@@ -41,6 +46,10 @@ export function materializeSpatialLiveData(values: LiveDataMap) {
     materializeLiveRoot("urbanismReportAreas", urbanismReportBaseline, values),
   );
   const snapshot = materializeLiveRoot("projectSnapshot", projectSnapshot, values);
+  // Una sola fecha de fin y desviación calculada desde la base
+  // (lib/project-finish.ts): el número de días guardado a mano ya no
+  // puede contradecir a las fechas que lo acompañan.
+  const finish = resolveProjectFinish(snapshot);
   const urbanismAreas = reconcileGeneralUrbanism(
     deriveUrbanismMapAreas(spatialUrbanismAreas, urbanismReportAreas),
     snapshot.urbanismProgress,
@@ -92,7 +101,14 @@ export function materializeSpatialLiveData(values: LiveDataMap) {
     monthlyPlan,
     projectSnapshot: {
       ...snapshot,
-      forecastFinish: projectDateForDisplay(snapshot.forecastFinish),
+      forecastFinish: finish.forecastFinish,
+      baselineFinish: finish.baselineFinish,
+      deviationDays: finish.deviationDays,
+      workPackages: reconcileWorkPackagesWithProjectFinish(
+        snapshot.workPackages ?? [],
+        snapshot,
+      ),
+      timeline: reconcileTimelineWithProjectFinish(snapshot.timeline ?? [], snapshot),
       overallProgress,
       activeBuildingsProgress: activeProgress,
       urbanismProgress,
