@@ -9,6 +9,7 @@
 // imprime importes: el endpoint sólo devuelve claves, motivos y porcentajes.
 
 import { appendFile, writeFile } from "node:fs/promises";
+import { listarTodosLosArchivos } from "./listar-archivos.mjs";
 import { buildings as baselineBuildings } from "../app/demo-data.ts";
 import { materializeLiveRoot } from "../lib/live-data.ts";
 import { evaluatePanelCoherence } from "../lib/panel-coherence.ts";
@@ -46,7 +47,7 @@ if (!session) {
 const Cookie = `araya_session=${session[1]}`;
 
 if (!/^[0-9a-f-]{36}$/i.test(FILE_ID)) {
-  const { files = [] } = await (await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } })).json();
+  const files = await listarTodosLosArchivos({ baseUrl: PRODUCTION_URL, cookie: Cookie });
   const texto = FILE_ID.toLowerCase();
   const encontrados = files.filter((file) => !file.deletedAt && !file.supersededAt &&
     String(file.originalName ?? "").toLowerCase().includes(texto));

@@ -40,5 +40,9 @@
       "binding": "FILES",
       "bucket_name": "araya-centro-control-staging-files"
     }
-  ]
+  ],
+  "vars": {
+    "COLA_DURABLE": "0",
+    "COLA_DURABLE_TIPOS": ""
+  }
 }

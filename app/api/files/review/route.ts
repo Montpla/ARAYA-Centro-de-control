@@ -778,11 +778,13 @@ export async function POST(request: Request) {
         fileId: file.id,
         processingAction,
         claimedAt,
+        // auto_publish = 0: un expediente tocado por una persona no lo
+        // publica el barrido de la cola; espera decisión humana.
         fileSetSql: `area = ?, declared_cutoff = ?, detected_period = ?, document_type = ?,
           extraction_summary = ?, extraction_confidence = ?, discrepancy_count = ?,
           proposal_generation = ?, review_status = 'listo_revision', status = 'pendiente_revision',
           processing_stage = 'contraste', processing_progress = 75, processing_summary = ?,
-          requires_review = 1, updated_at = ?`,
+          requires_review = 1, auto_publish = 0, updated_at = ?`,
         fileSetValues: [
           preparePlan.nextArea,
           String(payload.cutoff ?? file.declaredCutoff).slice(0, 40),
@@ -956,7 +958,7 @@ export async function POST(request: Request) {
       processingAction,
       claimedAt,
       fileSetSql: `status = ?, processing_stage = ?, processing_progress = ?, processing_summary = ?,
-        requires_review = ?, review_status = ?, reviewed_by_email = ?, reviewed_by_name = ?,
+        requires_review = ?, auto_publish = ?, review_status = ?, reviewed_by_email = ?, reviewed_by_name = ?,
         reviewed_at = ?, review_note = ?, updated_at = ?`,
       fileSetValues: [
         reopened ? "pendiente_revision" : rejected ? "rechazado" : "observado",
@@ -964,6 +966,9 @@ export async function POST(request: Request) {
         reopened ? (file.discrepancyCount ? 75 : 35) : rejected ? 100 : 80,
         reopened ? "Revisión reabierta para nueva extracción o contraste." : note,
         reopened || !rejected ? 1 : 0,
+        // observe/reopen: auto_publish = 0, el barrido no lo publica tras
+        // tocarlo una persona. reject conserva el valor que ya tenía.
+        rejected ? (file.autoPublish ? 1 : 0) : 0,
         nextReviewStatus,
         auth.user.email,
         auth.user.displayName,

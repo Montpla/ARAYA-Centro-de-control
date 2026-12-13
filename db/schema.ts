@@ -180,6 +180,10 @@ export const uploadedFiles = sqliteTable(
     nextRetryAt: text("next_retry_at").notNull().default(""),
     lastProcessingError: text("last_processing_error").notNull().default(""),
     requiresReview: integer("requires_review", { mode: "boolean" }).notNull().default(true),
+    // Publicación automática pedida al subir (autoPublish). Se persiste para
+    // que la cola durable respete la revisión manual deliberada
+    // (autoPublish=false): el barrido no publica un contraste con 0.
+    autoPublish: integer("auto_publish", { mode: "boolean" }).notNull().default(true),
     projectId: text("project_id").notNull().default("araya"),
     documentType: text("document_type").notNull().default("documento_general"),
     detectedPeriod: text("detected_period").notNull().default(""),
@@ -827,5 +831,40 @@ export const userAutomationPreferences = sqliteTable(
   },
   (table) => [
     index("user_automation_preferences_digest_idx").on(table.digestFrequency),
+  ],
+);
+
+/**
+ * Fase 2: outbox durable de trabajos de procesamiento.
+ *
+ * Una fila por trabajo vivo de un expediente (clave de idempotencia única
+ * entre los no finales vía índice parcial en la migración). El original ya
+ * está en R2 y la fila de uploaded_files ya existe cuando se encola: el
+ * consumidor trabaja por fileId leyendo de R2, sin re-subir el archivo.
+ * Migración aditiva: tabla nueva, no toca datos existentes.
+ */
+export const fileProcessingJobs = sqliteTable(
+  "file_processing_jobs",
+  {
+    id: text("id").primaryKey(),
+    fileId: text("file_id").notNull(),
+    kind: text("kind").notNull().default("procesar_archivo"),
+    status: text("status").notNull().default("pendiente"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextRetryAt: text("next_retry_at").notNull().default(""),
+    leaseOwner: text("lease_owner").notNull().default(""),
+    leaseExpiresAt: text("lease_expires_at").notNull().default(""),
+    heartbeatAt: text("heartbeat_at").notNull().default(""),
+    lastError: text("last_error").notNull().default(""),
+    enqueuedBy: text("enqueued_by").notNull().default(""),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    completedAt: text("completed_at").notNull().default(""),
+  },
+  (table) => [
+    index("file_processing_jobs_status_retry_idx").on(table.status, table.nextRetryAt),
+    index("file_processing_jobs_file_idx").on(table.fileId),
+    index("file_processing_jobs_lease_idx").on(table.status, table.leaseExpiresAt),
   ],
 );

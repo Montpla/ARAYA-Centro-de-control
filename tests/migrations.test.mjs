@@ -60,6 +60,7 @@ test("the exact journal migrates an empty database with ingestion and control-ro
     "superseded_by_file_id",
     "superseded_at",
     "processing_receipt_json",
+    "auto_publish",
   ]) {
     assert.ok(uploadedColumns.includes(column), `missing uploaded_files.${column}`);
   }

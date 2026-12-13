@@ -38,5 +38,9 @@
       "binding": "FILES",
       "bucket_name": "araya-centro-control-files"
     }
-  ]
+  ],
+  "vars": {
+    "COLA_DURABLE": "0",
+    "COLA_DURABLE_TIPOS": ""
+  }
 }
