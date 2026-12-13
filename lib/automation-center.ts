@@ -13,6 +13,7 @@ import {
 import type { AuthorizedUser } from "./access-control";
 import { readEffectiveLiveData } from "./effective-live-data";
 import { validateFinancialPublication, type FinancialUpdateLike } from "./financial-governance";
+import { financialAuditIncidents } from "./automation-audit-finance";
 import { requiresFinanceAccessForArea } from "./live-data";
 import { validateLiveDataContract } from "./live-data-contract";
 
@@ -289,12 +290,13 @@ export async function runOperationalAudit(input: {
         `${point.sourceFileId || point.sourceName || "legacy"}::${point.cutoff || "sin-corte"}` === groupKey),
       baselineValues: {},
     });
-    finance.checks.filter((check) => check.status === "blocked").forEach((check) => candidates.push({
-      fingerprint: `audit:finance:${check.id}:${groupKey}`,
-      severity: "critical",
-      area: "finanzas",
-      title: `Control financiero pendiente · ${check.label}`,
-      detail: check.message,
+    // Los descuadres aritméticos son «warning», no «blocked» (el dato se
+    // publica igual por decisión del propietario): filtrar sólo
+    // «blocked» dejaba la auditoría nocturna sin crear incidencia por
+    // ningún descuadre. Ver lib/automation-audit-finance.ts.
+    candidates.push(...financialAuditIncidents({
+      checks: finance.checks,
+      groupKey,
       sourceFileId: updates[0]?.sourceFileId || "",
     }));
   }
@@ -345,7 +347,10 @@ export async function runOperationalAudit(input: {
     }).where(eq(automationIncidents.id, incident.id));
   }
 
-  const status = candidates.some((candidate) => candidate.severity === "critical") ? "observed" : "passed";
+  // Con incidencias abiertas la corrida queda «observada» aunque ninguna
+  // sea crítica: un descuadre «warning» ya crea incidencia (ver arriba) y
+  // la auditoría no debe declararse correcta teniéndola abierta.
+  const status = candidates.length ? "observed" : "passed";
   const metrics = {
     livePoints: snapshot.points.length,
     files: files.length,

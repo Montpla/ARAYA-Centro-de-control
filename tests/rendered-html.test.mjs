@@ -810,7 +810,7 @@ test("points three to eight add a live operational control room without autonomo
   assert.match(dashboard, /archivedSnapshot/);
   assert.match(panel, /Calidad y cobertura/);
   assert.match(panel, /Plano operativo/);
-  assert.match(panel, /Observaciones/);
+  assert.match(panel, /Conciliaciones abiertas/);
   assert.match(panel, /Responsable, vencimiento, comentarios e historial/);
   assert.match(panel, /Abrir plano interactivo/);
   assert.match(panel, /Revisión \{snapshot\.live\.revision/);

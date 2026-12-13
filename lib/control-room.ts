@@ -27,6 +27,15 @@ import { currentPlannedProgress } from "./monthly-plan";
 import { procurementQualityIssues } from "../app/procurement-data";
 import { reprogrammedFlowQualityIssues } from "../app/reprogrammed-flow-data";
 import { fiduciaryStatementQualityIssues, fiduciaryStatementSummary } from "../app/fiduciary-statements-data";
+import {
+  buildUnifiedReconciliations,
+  summarizeReconciliations,
+  type ReconciliationLists,
+} from "./conciliaciones";
+import {
+  reconcileWorkPackagesWithProjectFinish,
+  resolveProjectFinish,
+} from "./project-finish";
 
 export const CONTROL_ROOM_VERSION = "araya-control-room-v1";
 
@@ -34,16 +43,7 @@ type ProjectControlSnapshot = typeof projectSnapshot;
 type MonthlyPlan = typeof monthlyPlan;
 type JuneReport = typeof juneReport;
 
-export type ControlFinding = {
-  id: string;
-  area: string;
-  severity: "critical" | "medium" | "low";
-  title: string;
-  detail: string;
-  view: string;
-  source: string;
-  restricted: boolean;
-};
+export type ControlFinding = ReturnType<typeof buildUnifiedReconciliations>[number];
 
 function validCoordinate(value: number) {
   return Number.isFinite(value) && value >= 0 && value <= 100;
@@ -71,51 +71,28 @@ function urbanismHasValidCoordinates(area: UrbanismArea) {
   );
 }
 
-function severity(value: string | undefined): ControlFinding["severity"] {
-  if (value === "critical") return "critical";
-  if (value === "info") return "low";
-  return "medium";
-}
-
-function potentiallyFinancial(text: string) {
-  return /rd\$|dop|presupuesto|cuentas por pagar|coste|anticipo|balance|financ|fideicomiso|inter[eé]s|flujo/i.test(
-    text,
-  );
-}
-
-function findingsFor(
-  prefix: string,
-  area: string,
-  view: string,
-  source: string,
-  rows: ReadonlyArray<{ title: string; detail: string; severity?: string }>,
-  canAccessFinance: boolean,
-) {
-  return rows.map((row, index): ControlFinding => {
-    const restricted = !canAccessFinance && potentiallyFinancial(`${row.title} ${row.detail}`);
-    return {
-      id: `${prefix}-${index + 1}`,
-      area,
-      severity: severity(row.severity),
-      title: row.title,
-      detail: restricted
-        ? "La incidencia está registrada. El detalle económico requiere permiso de Finanzas."
-        : row.detail,
-      view,
-      source,
-      restricted,
-    };
-  });
-}
-
 export function buildControlRoomBaseline(
   canAccessFinance: boolean,
   currentProject: ProjectControlSnapshot = projectSnapshot,
   currentPlan: MonthlyPlan = monthlyPlan,
+  // Listas de conciliaciones ya materializadas en vivo por quien llama;
+  // sin ellas se usa la base integrada. La composición es la única de
+  // lib/conciliaciones.ts, la misma que pintan Resumen, Finanzas y
+  // Centro de datos: un solo contador y una sola lista.
+  qualityLists: ReconciliationLists = {
+    june: juneDataQualityIssues,
+    procurement: procurementQualityIssues,
+    reprogrammedFlow: reprogrammedFlowQualityIssues,
+    fiduciary: fiduciaryStatementQualityIssues,
+  },
 ) {
   const currentBuildings = (currentProject.buildings ?? buildings) as Building[];
   const currentUrbanism = (currentProject.urbanismAreas ?? urbanismAreas) as UrbanismArea[];
-  const currentPackages = currentProject.workPackages ?? workPackages;
+  const finish = resolveProjectFinish(currentProject);
+  const currentPackages = reconcileWorkPackagesWithProjectFinish(
+    currentProject.workPackages ?? workPackages,
+    currentProject,
+  );
   const mappedBuildings = currentBuildings.filter(buildingHasValidCoordinates);
   const mappedUrbanism = currentUrbanism.filter(urbanismHasValidCoordinates);
   const units = currentBuildings.flatMap((building) => building.units);
@@ -138,42 +115,7 @@ export function buildControlRoomBaseline(
     0,
   );
 
-  const reconciliations = [
-    ...findingsFor(
-      "june",
-      "direccion",
-      "fuentes",
-      "Consolidado y Excel de junio de 2026",
-      juneDataQualityIssues,
-      canAccessFinance,
-    ),
-    ...findingsFor(
-      "procurement",
-      "compras",
-      "proveedores",
-      "Comparativos y control de proveedores",
-      procurementQualityIssues,
-      canAccessFinance,
-    ),
-    ...findingsFor(
-      "reprogrammed-flow",
-      "planificacion",
-      "planificacion",
-      "Flujo de obra Fase I reprogramado",
-      reprogrammedFlowQualityIssues,
-      canAccessFinance,
-    ),
-    ...(canAccessFinance
-      ? findingsFor(
-          "fiduciary",
-          "finanzas",
-          "metricas",
-          "Estados oficiales de Fiduciaria Universal",
-          fiduciaryStatementQualityIssues,
-          true,
-        )
-      : []),
-  ];
+  const reconciliations = buildUnifiedReconciliations(qualityLists, canAccessFinance);
 
   return {
     version: CONTROL_ROOM_VERSION,
@@ -209,19 +151,16 @@ export function buildControlRoomBaseline(
       // true si ese ejecutado es la estimación provisional con la cubicación.
       curveActualProvisional: lastActual?.actualProvisional === true,
       curveCutoffLabel: lastActual?.month ?? "",
-      baselineFinish: currentProject.baselineFinish,
-      forecastFinish: currentProject.forecastFinish,
-      forecastDeviationDays: currentProject.deviationDays,
+      baselineFinish: finish.baselineFinish,
+      forecastFinish: finish.forecastFinish,
+      // Calculada desde base y prevista, nunca el número guardado a mano.
+      forecastDeviationDays: finish.deviationDays,
       delayedPackages: delayedPackages.length,
       criticalPackages: criticalPackages.length,
       maxPackageDeviationDays: maxDeviationDays,
     },
     reconciliations,
-    reconciliationSummary: {
-      total: reconciliations.length,
-      critical: reconciliations.filter((item) => item.severity === "critical").length,
-      restricted: reconciliations.filter((item) => item.restricted).length,
-    },
+    reconciliationSummary: summarizeReconciliations(reconciliations),
   };
 }
 
@@ -238,9 +177,15 @@ export function buildReportSnapshot(
     antonelyDetailTotals?: typeof antonelyDetailTotals;
     salesModels?: typeof salesModels;
     salesLocations?: typeof salesLocations;
+    qualityLists?: ReconciliationLists;
   } = {},
 ) {
-  const baseline = buildControlRoomBaseline(canAccessFinance, currentProject, currentPlan);
+  const baseline = buildControlRoomBaseline(
+    canAccessFinance,
+    currentProject,
+    currentPlan,
+    live.qualityLists,
+  );
   return {
     version: CONTROL_ROOM_VERSION,
     generatedAt: new Date().toISOString(),
@@ -250,9 +195,9 @@ export function buildReportSnapshot(
       physicalActual: currentProject.overallProgress,
       kpiPlan: currentProject.plannedProgress,
       deviationPoints: currentProject.deviationPoints,
-      baselineFinish: currentProject.baselineFinish,
-      forecastFinish: currentProject.forecastFinish,
-      forecastDeviationDays: currentProject.deviationDays,
+      baselineFinish: baseline.planning.baselineFinish,
+      forecastFinish: baseline.planning.forecastFinish,
+      forecastDeviationDays: baseline.planning.forecastDeviationDays,
       integratedBuildings: currentProject.buildingCount,
       apartments: currentProject.unitCount,
       urbanismActual: currentProject.urbanismProgress,
@@ -264,7 +209,10 @@ export function buildReportSnapshot(
       structuralDelay,
       urbanismReportAreas,
       delayedUrbanismStarts,
-      workPackages: currentProject.workPackages,
+      workPackages: reconcileWorkPackagesWithProjectFinish(
+        currentProject.workPackages ?? workPackages,
+        currentProject,
+      ),
     },
     commercial: canAccessFinance ? {
       sales: currentJuneReport.sales,

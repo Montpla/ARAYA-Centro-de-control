@@ -1,3 +1,9 @@
+import {
+  RECONCILIATION_RESTRICTED_DETAIL,
+  redactQualityIssuesForNonFinance,
+  reconciliationLooksFinancial,
+} from "./conciliaciones.ts";
+
 export type LiveDataValue =
   | null
   | boolean
@@ -286,12 +292,32 @@ export function redactFinancialFields(key: string, value: LiveDataValue) {
   if (key === "dataSources" && Array.isArray(value)) {
     return redactDataSourceArray(value);
   }
-  if (key === "juneDataQualityIssues" && Array.isArray(value)) {
-    return value.filter((item) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) return true;
-      const issue = item as Record<string, LiveDataValue>;
-      return !containsFinanceOrCommercialTerms(JSON.stringify(issue));
-    });
+  // Conciliaciones sin permiso financiero: viajan los títulos con el
+  // detalle económico redactado, igual que en el bootstrap y en la Sala
+  // operativa, para que el contador sea el mismo en todas las pantallas
+  // sin filtrar ninguna cifra. El grupo fiduciario sigue sin viajar.
+  const qualityRoot = key.split(".")[0];
+  if (
+    ["juneDataQualityIssues", "procurementQualityIssues", "reprogrammedFlowQualityIssues"]
+      .includes(qualityRoot)
+  ) {
+    if (Array.isArray(value)) {
+      return redactQualityIssuesForNonFinance(
+        value.filter(
+          (item): item is Record<string, LiveDataValue> =>
+            Boolean(item) && typeof item === "object" && !Array.isArray(item),
+        ).map((item) => ({
+          ...item,
+          title: String(item.title ?? ""),
+          detail: String(item.detail ?? ""),
+        })),
+      ) as unknown as LiveDataValue;
+    }
+    if (key.endsWith(".detail") && typeof value === "string" && reconciliationLooksFinancial(value)) {
+      return RECONCILIATION_RESTRICTED_DETAIL;
+    }
+    // Título, severidad y demás campos sueltos no llevan importes.
+    return value;
   }
   if (isFinancialLiveKey(key)) return undefined;
   return value;

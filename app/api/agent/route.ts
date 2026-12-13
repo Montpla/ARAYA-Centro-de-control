@@ -72,6 +72,10 @@ import {
   requiresFinanceAccessForDocument,
 } from "../../../lib/live-data";
 import { buildControlRoomBaseline } from "../../../lib/control-room";
+import {
+  buildUnifiedReconciliations,
+  summarizeReconciliations,
+} from "../../../lib/conciliaciones";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
 import { materializeSpatialLiveData } from "../../../lib/spatial-live-data";
 import {
@@ -353,6 +357,12 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
         canAccessFinance,
         currentProjectSnapshot,
         currentMonthlyPlan,
+        {
+          june: currentJuneDataQualityIssues,
+          procurement: currentProcurementQualityIssues,
+          reprogrammedFlow: currentReprogrammedFlowQualityIssues,
+          fiduciary: currentFiduciaryStatementQualityIssues,
+        },
       ),
       actions: visibleActions.map((row) => ({
         title: row.title,
@@ -537,10 +547,26 @@ async function executeTool(name: ToolName, args: Record<string, unknown>, canAcc
     sources: canAccessFinance
       ? currentProjectSnapshot.dataSources
       : redactedAgentList("dataSources", currentProjectSnapshot.dataSources),
-    juneIssues: canAccessFinance
-      ? currentJuneDataQualityIssues
-      : redactedAgentList("juneDataQualityIssues", currentJuneDataQualityIssues),
-    fiduciaryIssues: canAccessFinance ? currentFiduciaryStatementQualityIssues : [],
+    // Una sola lista y un solo contador, los mismos que ven Resumen,
+    // Finanzas, Sala operativa y Centro de datos.
+    reconciliations: buildUnifiedReconciliations(
+      {
+        june: currentJuneDataQualityIssues,
+        procurement: currentProcurementQualityIssues,
+        reprogrammedFlow: currentReprogrammedFlowQualityIssues,
+        fiduciary: currentFiduciaryStatementQualityIssues,
+      },
+      canAccessFinance,
+    ),
+    reconciliationSummary: summarizeReconciliations(buildUnifiedReconciliations(
+      {
+        june: currentJuneDataQualityIssues,
+        procurement: currentProcurementQualityIssues,
+        reprogrammedFlow: currentReprogrammedFlowQualityIssues,
+        fiduciary: currentFiduciaryStatementQualityIssues,
+      },
+      canAccessFinance,
+    )),
     interpretation: {
       physicalProgress: `Excel: ${numberForAgent(currentProjectSnapshot.overallProgress)}% ejecutado frente a ${numberForAgent(currentProjectSnapshot.plannedProgress)}% planificado.`,
       scheduleProgress: `MPP: ${numberForAgent(currentProjectSnapshot.scheduleProgress)}%. Es un indicador distinto y no se sustituye por el del Excel.`,
@@ -591,9 +617,23 @@ async function fallbackAnswer(question: string, currency: CurrencyCode, canAcces
   const visibleDataSources = canAccessFinance
     ? currentProjectSnapshot.dataSources
     : redactedAgentList("dataSources", currentProjectSnapshot.dataSources);
-  const visibleJuneIssues = canAccessFinance
-    ? currentJuneDataQualityIssues
-    : redactedAgentList("juneDataQualityIssues", currentJuneDataQualityIssues);
+  // El mismo contador único que pintan las pantallas.
+  const visibleReconciliations = buildUnifiedReconciliations(
+    {
+      june: currentJuneDataQualityIssues,
+      procurement: materializeLiveRoot("procurementQualityIssues", procurementQualityIssues, live.values),
+      reprogrammedFlow: liveReprogrammedFlowQualityIssues(
+        materializeLiveRoot("reprogrammedFlowQualityIssues", reprogrammedFlowQualityIssues, live.values),
+        currentProjectSnapshot.overallProgress,
+      ),
+      fiduciary: materializeLiveRoot(
+        "fiduciaryStatementQualityIssues",
+        fiduciaryStatementQualityIssues,
+        live.values,
+      ),
+    },
+    canAccessFinance,
+  );
   const normalized = question.toLowerCase();
   const source = `\n\nFuentes: centro de datos ARAYA (${visibleDataSources.length} archivos autorizados) · corte principal ${currentProjectSnapshot.declaredCutoff} · versión viva ${live.latestEvent?.id ?? "base"}.`;
   const dopMillions = (value: number) => formatMoneyMillions(value, "DOP", currency);
@@ -604,7 +644,7 @@ async function fallbackAnswer(question: string, currency: CurrencyCode, canAcces
   }
 
   if (normalized.includes("calidad") || normalized.includes("fuente") || normalized.includes("inconsisten")) {
-    return `Hay ${visibleJuneIssues.length} conciliaciones autorizadas. La procedencia de cada dato vivo conserva archivo, área, corte, moneda, responsable y versión. Todas las diferencias permanecen visibles; ninguna cifra se corrige silenciosamente.${source}`;
+    return `Hay ${visibleReconciliations.length} conciliaciones abiertas visibles con tu permiso, las mismas que listan Resumen, Finanzas, Sala operativa y Centro de datos. La procedencia de cada dato vivo conserva archivo, área, corte, moneda, responsable y versión. Todas las diferencias permanecen visibles; ninguna cifra se corrige silenciosamente.${source}`;
   }
   if (normalized.includes("venta") || normalized.includes("reserva") || normalized.includes("moros") || normalized.includes("cobran")) {
     const sales = currentJuneReport.sales;

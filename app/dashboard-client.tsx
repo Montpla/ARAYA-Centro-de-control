@@ -22,6 +22,12 @@ import {
   activeBuildingsProgress,
   projectDateForDisplay,
 } from "../lib/progress-model";
+import { buildUnifiedReconciliations } from "../lib/conciliaciones";
+import {
+  reconcileTimelineWithProjectFinish,
+  reconcileWorkPackagesWithProjectFinish,
+  resolveProjectFinish,
+} from "../lib/project-finish";
 import {
   progressBandClass,
   progressBandDefinitions,
@@ -1383,6 +1389,24 @@ const profileFocus: Record<UserArea, { title: string; detail: string; view: View
   },
 };
 
+/**
+ * La lista única de conciliaciones abiertas (lib/conciliaciones.ts), la
+ * misma que componen Sala operativa, informe y Agente IA en servidor.
+ * Resumen, Finanzas y Centro de datos cuentan y listan esto, no un
+ * subconjunto propio.
+ */
+function unifiedReconciliations(canAccessFinance: boolean) {
+  return buildUnifiedReconciliations(
+    {
+      june: juneDataQualityIssues,
+      procurement: procurementQualityIssues,
+      reprogrammedFlow: reprogrammedFlowQualityIssues,
+      fiduciary: fiduciaryStatementQualityIssues,
+    },
+    canAccessFinance,
+  );
+}
+
 function operationalAlerts(
   canAccessFinance: boolean,
   userArea: UserArea,
@@ -1431,8 +1455,8 @@ function operationalAlerts(
       area: "direccion",
       severity: "low",
       label: "DATOS",
-      title: `${juneDataQualityIssues.length} conciliaciones abiertas`,
-      detail: "Las fuentes contradictorias permanecen visibles y trazadas",
+      title: `${unifiedReconciliations(canAccessFinance).length} conciliaciones abiertas`,
+      detail: "Las mismas que listan Finanzas, Sala operativa y Centro de datos; sin corrección silenciosa",
       view: "fuentes",
     },
   ];
@@ -1463,7 +1487,25 @@ function synchronizeDerivedDashboardState() {
     projectSnapshot.urbanismProgress,
   );
   urbanismAreas.splice(0, urbanismAreas.length, ...reconciledUrbanismAreas);
-  projectSnapshot.forecastFinish = projectDateForDisplay(projectSnapshot.forecastFinish);
+  // Una sola fecha de fin en todas las pantallas y desviación calculada
+  // desde la línea base (lib/project-finish.ts): Resumen, Planificación,
+  // Cronología y el paquete final ya no guardan copias que divergen.
+  const projectFinish = resolveProjectFinish(projectSnapshot);
+  projectSnapshot.forecastFinish = projectFinish.forecastFinish;
+  projectSnapshot.baselineFinish = projectFinish.baselineFinish;
+  projectSnapshot.deviationDays = projectFinish.deviationDays;
+  workPackages.splice(
+    0,
+    workPackages.length,
+    ...reconcileWorkPackagesWithProjectFinish(workPackages, projectSnapshot),
+  );
+  timeline.splice(
+    0,
+    timeline.length,
+    ...reconcileTimelineWithProjectFinish(timeline, projectSnapshot),
+  );
+  projectSnapshot.workPackages = workPackages;
+  projectSnapshot.timeline = timeline;
   buildings.forEach((building) => {
     building.forecastFinish = projectDateForDisplay(building.forecastFinish);
     syncUnitsWithBuildingPhases(building);
@@ -1661,7 +1703,9 @@ const automationKindLabels: Record<string, string> = {
 };
 
 function financialQualityIssues() {
-  return [...juneDataQualityIssues, ...fiduciaryStatementQualityIssues];
+  // Finanzas lista la lista única completa, no sólo junio+fiduciaria:
+  // el contador coincide con Resumen, Sala operativa y Centro de datos.
+  return unifiedReconciliations(true);
 }
 
 const defaultUploadArea: Record<View, UploadArea> = {
@@ -4002,7 +4046,7 @@ function Planning() {
                   { label: "Avance", value: `${number.format(item.progress)}%` },
                   { label: "Fin previsto", value: item.finish },
                   { label: "Línea base", value: item.baselineFinish },
-                  { label: "Desviación", value: `+${item.deviationDays} días` },
+                  { label: "Desviación", value: `${item.deviationDays >= 0 ? "+" : ""}${item.deviationDays} días` },
                 ],
                 sourceIds: ["source-mpp"],
                 actions: [{ label: "Abrir Cronología", view: "cronologia" }],
@@ -4012,7 +4056,7 @@ function Planning() {
               <span>{number.format(item.progress)}%</span>
               <span>{item.finish} / {item.baselineFinish}</span>
               <span className={item.deviationDays >= 14 ? "danger-text" : "warn-text"}>
-                +{item.deviationDays} días
+                {item.deviationDays >= 0 ? "+" : ""}{item.deviationDays} días
               </span>
             </button>
           ))}
@@ -5613,7 +5657,7 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
           </article>
 
           <article className="panel">
-            <div className="panel-heading"><div><span className="section-kicker">CALIDAD DE LA FUENTE</span><h3>Incidencias y reglas de lectura</h3></div><span className="count-badge">{reprogrammedFlowQualityIssues.length}</span></div>
+            <div className="panel-heading"><div><span className="section-kicker">CALIDAD DE LA FUENTE</span><h3>Incidencias del flujo reprogramado</h3></div><span className="count-badge">{reprogrammedFlowQualityIssues.length} de {qualityIssues.length} conciliaciones</span></div>
             <div className="quality-grid">
               {reprogrammedFlowQualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
             </div>
@@ -5683,7 +5727,7 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
           </article>
 
           <article className="panel">
-            <div className="panel-heading"><div><span className="section-kicker">CONTROL DE CALIDAD</span><h3>Incidencias detectadas en las nuevas fuentes</h3></div><span className="count-badge">{procurementQualityIssues.length}</span></div>
+            <div className="panel-heading"><div><span className="section-kicker">CONTROL DE CALIDAD</span><h3>Incidencias de compras y proveedores</h3></div><span className="count-badge">{procurementQualityIssues.length} de {qualityIssues.length} conciliaciones</span></div>
             <div className="quality-grid">
               {procurementQualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
             </div>
@@ -5977,8 +6021,9 @@ function MetricsView({ metrics, onAdd, currency, latestFinanceEvent }: { metrics
 
       <section className="panel">
         <div className="panel-heading"><div><span className="section-kicker">CALIDAD DEL DATO</span><h3>Conciliaciones abiertas</h3></div><span className="count-badge">{qualityIssues.length}</span></div>
+        <p className="quality-note">La lista única completa: el mismo contador y las mismas observaciones que Resumen, Sala operativa y Centro de datos. Ninguna se resuelve ni se oculta aquí; quedan para decisión humana.</p>
         <div className="quality-grid">
-          {qualityIssues.map((issue) => <article key={issue.title}><strong>{issue.title}</strong><p>{issue.detail}</p></article>)}
+          {qualityIssues.map((issue) => <article key={issue.id}><strong>{issue.title}</strong><p>{issue.detail}</p><small>{issue.source}</small></article>)}
         </div>
       </section>
 
@@ -8094,17 +8139,17 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
       </div>
       {summary.total > 0 && (
         <div className="processing-overview">
-          <span><strong>{pendingReview}</strong>Pendientes de revisión</span>
+          <span><strong>{pendingReview}</strong>Archivos pendientes de revisión</span>
           <span><strong>{synchronized}</strong>Sincronizados</span>
-          <span><strong>{observed}</strong>Observados / rechazados</span>
+          <span><strong>{observed}</strong>Archivos observados / rechazados</span>
           <span><strong>{averageProgress}%</strong>Progreso medio</span>
         </div>
       )}
       <div className="review-filter-tabs" role="tablist" aria-label="Filtrar expedientes">
         <button type="button" className={filter === "mine" ? "active" : ""} onClick={() => setFilter("mine")}>Mis cargas · {myUploadCount}</button>
-        <button type="button" className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Por validar · {pendingReview}</button>
+        <button type="button" className={filter === "pending" ? "active" : ""} onClick={() => setFilter("pending")}>Archivos por validar · {pendingReview}</button>
         <button type="button" className={filter === "integrated" ? "active" : ""} onClick={() => setFilter("integrated")}>Integrados · {synchronized}</button>
-        <button type="button" className={filter === "observed" ? "active" : ""} onClick={() => setFilter("observed")}>Observados · {observed}</button>
+        <button type="button" className={filter === "observed" ? "active" : ""} onClick={() => setFilter("observed")}>Archivos observados · {observed}</button>
         <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Todos · {summary.active}</button>
         {summary.deleted > 0 && (
           <button type="button" className={filter === "deleted" ? "active" : ""} onClick={() => setFilter("deleted")}>Eliminados · {summary.deleted}</button>
@@ -8371,9 +8416,9 @@ function SourcesView({
   const visibleSources = canAccessFinance
     ? dataSources
     : dataSources.filter((source) => !sourceRequiresFinance(source));
-  const visibleIssues = canAccessFinance
-    ? [...juneDataQualityIssues, ...procurementQualityIssues, ...reprogrammedFlowQualityIssues, ...fiduciaryStatementQualityIssues]
-    : juneDataQualityIssues.filter((issue) => !/presupuesto|pagar|coste|anticipo|inter[eé]s/i.test(issue.title));
+  // La lista única de conciliaciones, la misma de Resumen, Finanzas y
+  // Sala operativa (sin permiso financiero, detalle económico redactado).
+  const visibleIssues = unifiedReconciliations(canAccessFinance);
   // dataAuthorityMatrix ya llega con el texto de decisión/status en vivo:
   // synchronizeDerivedDashboardState() lo sincroniza centralmente para que
   // cualquier otra pantalla que lo lea también lo vea al día, no solo esta.
@@ -8434,8 +8479,15 @@ function SourcesView({
       <section className="stat-grid wide">
         <StatCard eyebrow="Fuentes visibles" value={`${visibleSources.length}`} detail={canAccessFinance ? "Repositorio completo autorizado" : "Documentación operativa autorizada"} />
         <StatCard eyebrow="Datos gobernados" value={`${visibleAuthorityMatrix.length}`} detail="Indicadores con fuente principal y regla de prevalencia" />
-        <StatCard eyebrow="Alertas de calidad" value={`${visibleIssues.length}`} detail="Visibles según permisos y sin corrección silenciosa" tone="warn" />
+        <StatCard eyebrow="Conciliaciones abiertas" value={`${visibleIssues.length}`} detail="La lista única: igual en Resumen, Finanzas y Sala operativa" tone="warn" />
         <StatCard eyebrow="Corte declarado" value="30/06/2026" detail="Fecha tomada de los archivos" />
+      </section>
+      <section className="panel">
+        <div className="panel-heading"><div><span className="section-kicker">CALIDAD DEL DATO</span><h3>Conciliaciones abiertas</h3></div><span className="count-badge">{visibleIssues.length}</span></div>
+        <p className="quality-note">Observaciones entre fuentes pendientes de decisión humana. No son archivos observados: la bandeja documental de abajo cuenta expedientes y propuestas, otra cosa.</p>
+        <div className="quality-grid">
+          {visibleIssues.map((issue) => <article key={issue.id}><strong>{issue.title}</strong><p>{issue.detail}</p><small>{issue.source}</small></article>)}
+        </div>
       </section>
       {discoveredSections.length > 0 && (
         <section className="panel discovered-sections">
@@ -9042,7 +9094,7 @@ function DirectionReport({
               <article><span>Avance real</span><strong>{number.format(reportExecutive?.physicalActual ?? juneReport.physical.actual)}%</strong><small>Ejecución física</small></article>
               <article><span>Plan KPI</span><strong>{number.format(reportExecutive?.kpiPlan ?? juneReport.physical.planned)}%</strong><small>Objetivo documentado</small></article>
               <article className="danger"><span>Desviación</span><strong>{number.format(reportExecutive?.deviationPoints ?? juneReport.physical.gap)} pp</strong><small>Brecha documentada al corte</small></article>
-              <article className="warn"><span>Previsión de plazo</span><strong>+{reportExecutive?.forecastDeviationDays ?? juneReport.physical.mppDelayDays} días</strong><small>Fin previsto {reportExecutive?.forecastFinish ?? projectSnapshot.forecastFinish}</small></article>
+              <article className="warn"><span>Previsión de plazo</span><strong>{(() => { const finish = resolveProjectFinish(reportExecutive ?? projectSnapshot); return `${finish.deviationDays >= 0 ? "+" : ""}${finish.deviationDays} días`; })()}</strong><small>Fin previsto {reportExecutive?.forecastFinish ?? projectSnapshot.forecastFinish}</small></article>
               <article><span>Alcance integrado</span><strong>{reportExecutive?.integratedBuildings ?? projectSnapshot.buildingCount} / {projectSnapshot.masterPlanBuildingCount}</strong><small>Edificios en datos / plano</small></article>
               <article><span>Apartamentos</span><strong>{reportExecutive?.apartments ?? projectSnapshot.unitCount}</strong><small>Vinculados a edificios integrados</small></article>
             </div>
@@ -9215,7 +9267,7 @@ function DirectionReport({
           <section className="report-section report-actions-section">
             <div className="report-section-heading">
               <div><span>{nextSection()} · DECISIONES DE DIRECCIÓN</span><h2>Acciones prioritarias y calidad de datos</h2></div>
-              <small>{archived?.reconciliationSummary.total ?? juneDataQualityIssues.length} conciliaciones abiertas</small>
+              <small>{archived?.reconciliationSummary.total ?? unifiedReconciliations(true).length} conciliaciones abiertas</small>
             </div>
             <ol className="report-actions-list">
               {reportManagementActions.map((action, index) => <li key={action}><b>{String(index + 1).padStart(2, "0")}</b><span>{action}</span></li>)}
