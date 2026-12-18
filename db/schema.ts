@@ -237,6 +237,12 @@ export const uploadedFiles = sqliteTable(
     index("uploaded_files_ingestion_version_idx").on(table.ingestionVersion),
     index("uploaded_files_derived_from_idx").on(table.derivedFromFileId),
     index("uploaded_files_superseded_by_idx").on(table.supersededByFileId),
+    // Optimización Cloudflare Free (0036): barrido de atascados del cron y
+    // búsqueda por clave de almacenamiento en la limpieza de subidas.
+    index("uploaded_files_stage_updated_idx")
+      .on(table.processingStage, table.updatedAt, table.id)
+      .where(sql`${table.deletedAt} = ''`),
+    index("uploaded_files_storage_key_idx").on(table.storageKey),
   ],
 );
 
@@ -332,7 +338,10 @@ export const fileActivity = sqliteTable(
     actorName: text("actor_name").notNull(),
     createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   },
-  (table) => [index("file_activity_file_id_idx").on(table.fileId)],
+  (table) => [
+    index("file_activity_file_id_idx").on(table.fileId),
+    index("file_activity_file_event_idx").on(table.fileId, table.eventType),
+  ],
 );
 
 export const liveDataEvents = sqliteTable(
@@ -874,6 +883,9 @@ export const fileProcessingJobs = sqliteTable(
     index("file_processing_jobs_status_retry_idx").on(table.status, table.nextRetryAt),
     index("file_processing_jobs_file_idx").on(table.fileId),
     index("file_processing_jobs_lease_idx").on(table.status, table.leaseExpiresAt),
+    index("file_processing_jobs_vivos_updated_idx")
+      .on(table.updatedAt, table.id)
+      .where(sql`${table.status} IN ('pendiente', 'reintentando', 'en_curso')`),
   ],
 );
 
@@ -919,5 +931,8 @@ export const directUploadSessions = sqliteTable(
     index("direct_upload_sessions_status_expires_idx").on(table.status, table.expiresAt),
     index("direct_upload_sessions_uploader_idx").on(table.uploaderEmail, table.createdAt),
     uniqueIndex("direct_upload_sessions_storage_key_idx").on(table.storageKey),
+    index("direct_upload_sessions_limpieza_idx")
+      .on(table.expiresAt)
+      .where(sql`${table.cleanedAt} = ''`),
   ],
 );

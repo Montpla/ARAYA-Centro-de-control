@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 13/12/2026
+Actualizado: 18/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -8,6 +8,29 @@ Zona horaria del usuario: Europe/Madrid
 > sección, que es el estado canónico vigente y **sustituye a todas las
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
+
+## Optimización para el plan gratuito de Cloudflare (18/12/2026)
+
+Motivo: Workers Paid cobra 5 $/mes; el uso medido era 12-17 M filas
+leídas/día en D1 (límite gratuito: 5 M/día) y CPU media de 43-46 ms por
+petición (límite gratuito: 10 ms/invocación). Causa raíz: el panel sondea
+cada 5 s y cada sondeo reconstruía el estado vivo desde todo el historial
+publicado; además los barridos del cron escaneaban tablas sin índice útil.
+
+Cambios: caché en memoria del estado vivo con sello de revisión
+(`lib/effective-live-data.ts`, se invalida al publicar/retirar/restaurar),
+migración aditiva `0036_indices_cloudflare_free` (índices para barrido de
+atascados, drenado del outbox, limpieza de subidas y vigilante; aplicar con
+`migrate-d1.yml` tras fusionar, el código no depende de ella), consultas del
+cron acotadas (vencidos en SQL, columnas necesarias, `json_extract`, ventana
+del vigilante de 50 h) y sin reenvío a Queues de trabajos ya existentes.
+
+No cancelar Workers Paid hasta comprobar en el panel de Cloudflare, durante
+al menos 3-4 días con uso normal del panel, que las filas leídas de D1 quedan
+por debajo de 5 M/día con margen y que la CPU por invocación baja de forma
+sostenida. La ingesta de archivos y el SSR pueden seguir superando 10 ms en
+invocaciones concretas: si eso se confirma, el plan gratuito no es viable
+sin mover ese trabajo fuera del Worker. Renovación del plan: 12/01/2027.
 
 ## Auditoría de datos completa, bloques 1-6 (13/12/2026, integrada para fusionar y desplegar)
 

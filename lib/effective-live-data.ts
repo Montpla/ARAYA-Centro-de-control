@@ -696,7 +696,7 @@ export function applyAccumulatingSeries(
   return snapshot;
 }
 
-export async function readEffectiveLiveData(financeAccess: boolean) {
+async function readEffectiveLiveDataUncached(financeAccess: boolean) {
   const [rows, events, seriesRows, sectionRows] = await Promise.all([
     readEffectivePublishedRows(),
     readLatestPublishedEvents(),
@@ -711,6 +711,69 @@ export async function readEffectiveLiveData(financeAccess: boolean) {
     latestEvent,
     revision: latestEvent?.id ?? 0,
   };
+}
+
+// Caché del estado vivo (optimización Cloudflare Free, 18/12/2026).
+//
+// El panel sondea cada 5 segundos y cada sondeo reconstruía el estado desde
+// todo el historial publicado (ventana sobre live_data_history + joins +
+// relectura de clasificaciones), lo que disparaba las filas leídas de D1
+// (12-17 M/día frente al límite gratuito de 5 M/día) y la CPU por petición.
+//
+// Ahora cada lectura comprueba primero un sello barato (máximos por índice
+// de eventos e historial y última actualización de expedientes): si no ha
+// cambiado nada que pueda alterar el estado, se devuelve la copia en memoria
+// del isolate. Publicar, retirar o restaurar un expediente cambia el sello,
+// así que la frescura se mantiene; el TTL es solo una red de seguridad.
+// La copia se clona al devolverla porque algunos llamantes mutan el snapshot.
+const EFFECTIVE_CACHE_TTL_MS = 60_000;
+type EffectiveSnapshot = Awaited<ReturnType<typeof readEffectiveLiveDataUncached>>;
+const effectiveCache = new Map<boolean, { stamp: string; expiresAt: number; snapshot: EffectiveSnapshot }>();
+const effectiveInFlight = new Map<boolean, Promise<EffectiveSnapshot>>();
+
+async function readLiveDataStamp(): Promise<string> {
+  const db = getDb();
+  const rows = await db.all<{ stamp: string }>(sql`
+    SELECT
+      (SELECT COALESCE(MAX(id), 0) FROM live_data_events) || ':' ||
+      (SELECT COALESCE(MAX(id), 0) FROM live_data_history) || ':' ||
+      (SELECT COALESCE(MAX(updated_at), '') FROM uploaded_files) || ':' ||
+      (SELECT COUNT(*) FROM uploaded_files WHERE deleted_at <> '' OR superseded_by_file_id <> '')
+      AS stamp
+  `);
+  return rows[0]?.stamp ?? "";
+}
+
+export async function readEffectiveLiveData(financeAccess: boolean) {
+  let stamp = "";
+  try {
+    stamp = await readLiveDataStamp();
+  } catch {
+    // Sin sello no se usa la caché: se lee como siempre.
+    return readEffectiveLiveDataUncached(financeAccess);
+  }
+  const cached = effectiveCache.get(financeAccess);
+  if (cached && cached.stamp === stamp && cached.expiresAt > Date.now()) {
+    return structuredClone(cached.snapshot);
+  }
+  const inFlightKey = financeAccess;
+  let pending = effectiveInFlight.get(inFlightKey);
+  if (!pending) {
+    pending = readEffectiveLiveDataUncached(financeAccess)
+      .then((snapshot) => {
+        effectiveCache.set(financeAccess, {
+          stamp,
+          expiresAt: Date.now() + EFFECTIVE_CACHE_TTL_MS,
+          snapshot,
+        });
+        return snapshot;
+      })
+      .finally(() => {
+        effectiveInFlight.delete(inFlightKey);
+      });
+    effectiveInFlight.set(inFlightKey, pending);
+  }
+  return structuredClone(await pending);
 }
 
 export async function readPublishedLiveDataHistory(financeAccess: boolean) {
