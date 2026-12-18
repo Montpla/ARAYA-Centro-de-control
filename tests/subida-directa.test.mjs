@@ -318,7 +318,7 @@ test("migración 0035 aditiva con la tabla de sesiones y su diario", async () =>
   assert.match(sql, /CREATE TABLE `direct_upload_sessions`/);
   assert.doesNotMatch(sql, /DROP|DELETE FROM|ALTER TABLE `uploaded_files`/);
   const diario = JSON.parse(await readFile(new URL("drizzle/meta/_journal.json", RAIZ), "utf8"));
-  assert.equal(diario.entries.at(-1).tag, "0035_subida_directa_r2");
+  assert.ok(diario.entries.some((entry) => entry.tag === "0035_subida_directa_r2"));
   const esquema = await readFile(new URL("db/schema.ts", RAIZ), "utf8");
   assert.match(esquema, /directUploadSessions = sqliteTable/);
 });

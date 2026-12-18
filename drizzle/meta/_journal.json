@@ -253,6 +253,13 @@
       "when": 1797187400257,
       "tag": "0035_subida_directa_r2",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797588097928,
+      "tag": "0036_indices_cloudflare_free",
+      "breakpoints": true
     }
   ]
 }

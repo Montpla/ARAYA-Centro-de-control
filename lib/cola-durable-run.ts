@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, asc, eq, gt, inArray, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
 import { fileProcessingJobs, uploadedFiles } from "../db/schema";
 import {
@@ -100,7 +100,7 @@ export async function encolarProcesado(input: {
   // Aviso a Cloudflare Queues si está declarada. Si el aviso falla, el
   // trabajo sigue en el outbox y lo drena el cron: nunca se pierde.
   const cola = colaBinding();
-  if (cola) {
+  if (cola && creado) {
     await cola.send({ jobId, fileId: input.fileId }).catch((error) =>
       registrarError({ fileId: input.fileId, etapa: "cola_aviso_fallido", motivo: error }));
   }
@@ -345,11 +345,23 @@ export async function drenarColaDurable(maxTrabajos = 20): Promise<number> {
           ),
         )
       : undefined;
+    // Solo vencidos, filtrados en SQL (antes se traían todos los vivos y se
+    // descartaban en JS en cada pasada del cron).
     const filas = await db
-      .select()
+      .select({ id: fileProcessingJobs.id, updatedAt: fileProcessingJobs.updatedAt })
       .from(fileProcessingJobs)
       .where(and(
-        inArray(fileProcessingJobs.status, ["pendiente", "reintentando", "en_curso"]),
+        or(
+          eq(fileProcessingJobs.status, "pendiente"),
+          and(
+            eq(fileProcessingJobs.status, "reintentando"),
+            or(eq(fileProcessingJobs.nextRetryAt, ""), lte(fileProcessingJobs.nextRetryAt, ahoraIso)),
+          ),
+          and(
+            eq(fileProcessingJobs.status, "en_curso"),
+            or(eq(fileProcessingJobs.leaseExpiresAt, ""), lte(fileProcessingJobs.leaseExpiresAt, ahoraIso)),
+          ),
+        ),
         condicionCursor,
       ))
       .orderBy(asc(fileProcessingJobs.updatedAt), asc(fileProcessingJobs.id))
@@ -357,11 +369,6 @@ export async function drenarColaDurable(maxTrabajos = 20): Promise<number> {
     if (!filas.length) break;
     for (const fila of filas) {
       cursor = { updatedAt: fila.updatedAt, id: fila.id };
-      const vencido =
-        fila.status === "pendiente" ||
-        (fila.status === "reintentando" && (!fila.nextRetryAt || fila.nextRetryAt <= ahoraIso)) ||
-        (fila.status === "en_curso" && (!fila.leaseExpiresAt || fila.leaseExpiresAt <= ahoraIso));
-      if (!vencido) continue;
       await procesarTrabajo(fila.id);
       procesados += 1;
       if (procesados >= maxTrabajos) break;
@@ -392,7 +399,17 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
         )
       : undefined;
     const filas = await db
-      .select()
+      .select({
+        id: uploadedFiles.id,
+        extension: uploadedFiles.extension,
+        sizeBytes: uploadedFiles.sizeBytes,
+        status: uploadedFiles.status,
+        processingStage: uploadedFiles.processingStage,
+        discrepancyCount: uploadedFiles.discrepancyCount,
+        autoPublish: uploadedFiles.autoPublish,
+        updatedAt: uploadedFiles.updatedAt,
+        retryWorthy: sql<number | null>`json_extract(${uploadedFiles.processingReceiptJson}, '$.retryWorthy')`,
+      })
       .from(uploadedFiles)
       .where(and(
         eq(uploadedFiles.deletedAt, ""),
@@ -409,21 +426,12 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
     if (!filas.length) break;
     for (const fila of filas) {
       cursor = { updatedAt: fila.updatedAt, id: fila.id };
-      let retryWorthy: boolean | null = null;
-      try {
-        const recibo = JSON.parse(fila.processingReceiptJson || "{}") as {
-          retryWorthy?: boolean;
-        };
-        retryWorthy = typeof recibo.retryWorthy === "boolean" ? recibo.retryWorthy : null;
-      } catch {
-        retryWorthy = null;
-      }
+      const retryWorthy = fila.retryWorthy === 1 ? true : fila.retryWorthy === 0 ? false : null;
       const salida = salidaAutomatica({
         processingStage: fila.processingStage,
         status: fila.status,
         discrepancyCount: fila.discrepancyCount,
         retryWorthy,
-        // Fila completa (select() sin lista): auto_publish viene incluido.
         // Un contraste en revisión manual deliberada no se encola.
         autoPublish: fila.autoPublish,
         updatedAt: fila.updatedAt,
@@ -433,8 +441,8 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
       // la cola para un tipo encolaría atascados de todos los tipos (y
       // conversiones pesadas) en la primera pasada.
       if (!expedienteEnAlcanceCola(entorno(), fila.extension, fila.sizeBytes, PDF_GRANDE_BYTES)) continue;
-      await encolarProcesado({ fileId: fila.id, enqueuedBy: "barrido-cola-durable" });
-      encolados += 1;
+      const encolado = await encolarProcesado({ fileId: fila.id, enqueuedBy: "barrido-cola-durable" });
+      if (encolado.creado) encolados += 1;
       if (encolados >= maxEncolados) break;
     }
     if (filas.length < 200) break;
