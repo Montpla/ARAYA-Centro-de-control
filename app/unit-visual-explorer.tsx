@@ -71,9 +71,9 @@ type RoomId = (typeof ROOMS_360)[number]["id"];
 // (Three.js) que se incrusta tal cual en un iframe. Son modelos
 // orientativos generados a partir del plano, no material oficial.
 const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
-  1: { src: "/explorador/recorrido-planta1/index.html", label: "Recorrido 3D" },
-  2: { src: "/explorador/recorrido-planta2/index.html", label: "Recorrido 3D" },
-  3: { src: "/explorador/recorrido-duplex/index.html", label: "Recorrido 3D" },
+  1: { src: "/explorador/recorrido-planta1/", label: "Recorrido 3D" },
+  2: { src: "/explorador/recorrido-planta2/", label: "Recorrido 3D" },
+  3: { src: "/explorador/recorrido-duplex/", label: "Recorrido 3D" },
 };
 
 // Estancias sin panorama 360° publicado: se muestran como foto (imagen
