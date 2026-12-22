@@ -14490,6 +14490,16 @@ button.financial-detail-row:focus-visible {
 .visual-pano-fallback { margin: 0; display: grid; gap: 8px; }
 .visual-pano-fallback img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
 .visual-pano-fallback figcaption { color: var(--muted); font-size: .78rem; }
+.visual-tour3d { margin: 0; display: grid; gap: 8px; }
+.visual-tour3d iframe {
+  display: block;
+  width: 100%;
+  height: 430px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #efe9e0;
+}
+.visual-tour3d figcaption { color: var(--muted); font-size: .78rem; }
 .visual-photos { display: grid; gap: 10px; }
 .visual-floors { display: grid; gap: 6px; justify-items: center; }
 .visual-floor-layer {
@@ -14585,5 +14595,6 @@ button.financial-detail-row:focus-visible {
 .visual-unit-button small { color: var(--muted); font-size: .74rem; }
 @media (max-width: 620px) {
   .visual-pano-canvas { height: 240px; }
+  .visual-tour3d iframe { height: 340px; }
   .visual-floor-units { grid-template-columns: 1fr; }
 }

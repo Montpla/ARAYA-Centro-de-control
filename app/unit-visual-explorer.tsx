@@ -5,9 +5,12 @@
 // muestra material gráfico del proyecto ARAYA (planos renderizados por
 // tipología y panoramas 360° por estancia publicados en la web oficial, y
 // los renders del edificio tipo, del residencial y las fotos por estancia
-// facilitados por el dueño), servido desde public/explorador/. La tipología se deduce de la
-// planta, igual que en la web oficial: planta 1 Garden, planta 2 Balcony
-// Flex, planta 3 Sunset.
+// facilitados por el dueño), servido desde public/explorador/. Además, la
+// planta 2 ofrece un recorrido 3D completo de la vivienda: un modelo
+// orientativo generado a partir del plano (no es material oficial del
+// proyecto) que el dueño facilitó ya montado como página autocontenida.
+// La tipología se deduce de la planta, igual que en la web oficial:
+// planta 1 Garden, planta 2 Balcony Flex, planta 3 Sunset.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Building, Unit } from "./demo-data";
@@ -56,6 +59,14 @@ const ROOMS_360 = [
 ] as const;
 
 type RoomId = (typeof ROOMS_360)[number]["id"];
+
+// Recorrido 3D completo de la vivienda: de momento solo existe el de la
+// planta 2 (tipología Balcony Flex), una página autocontenida con su
+// propio visor (Three.js) que se incrusta tal cual en un iframe. Es un
+// modelo orientativo generado a partir del plano, no material oficial.
+const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
+  2: { src: "/explorador/recorrido-3d-planta2.html", label: "Recorrido 3D" },
+};
 
 // Estancias sin panorama 360° publicado: se muestran como foto (imagen
 // normal, sin visor) con los renders facilitados por el dueño. Baño y
@@ -392,8 +403,10 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
 // ---------------------------------------------------------------------------
 // Explorador de una vivienda: plano renderizado de su tipología, por
 // estancia el panorama 360° oficial donde lo hay, y foto donde no hay
-// panorama (o como complemento). Se inserta como añadido en la ficha de
-// apartamento existente; no sustituye ningún dato de la ficha.
+// panorama (o como complemento). La planta 2 suma el recorrido 3D
+// completo de la vivienda, incrustado como página propia. Se inserta
+// como añadido en la ficha de apartamento existente; no sustituye
+// ningún dato de la ficha.
 // ---------------------------------------------------------------------------
 
 export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCode?: string }) {
@@ -402,29 +415,35 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
   // el estado recuerda a qué vivienda pertenece y se ajusta durante el
   // renderizado si ya no coincide (patrón recomendado por React).
   const instanceKey = `${floor}|${unitCode ?? ""}`;
-  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null; photo: string | null }>({
+  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null; photo: string | null; tour: boolean }>({
     forKey: instanceKey,
     planId: typology.plans[0].id,
     room: null,
     photo: null,
+    tour: false,
   });
   if (selection.forKey !== instanceKey) {
-    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null, photo: null });
+    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null, photo: null, tour: false });
   }
   const planId = selection.planId;
   const room = selection.room;
   const photo = selection.photo;
+  const tour = selection.tour;
   const setPlanId = (id: string) => setSelection((current) => ({ ...current, planId: id }));
-  // Estancia 360° y foto se excluyen: al elegir una se limpia la otra, y el
-  // plano es la vista cuando no hay ninguna de las dos.
-  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id, photo: null }));
-  const setPhoto = (id: string | null) => setSelection((current) => ({ ...current, photo: id, room: null }));
+  // Recorrido 3D, estancia 360° y foto se excluyen entre sí: al elegir una
+  // vista se limpian las demás, y el plano es la vista cuando no hay
+  // ninguna de las tres.
+  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id, photo: null, tour: false }));
+  const setPhoto = (id: string | null) => setSelection((current) => ({ ...current, photo: id, room: null, tour: false }));
+  const setTour = () => setSelection((current) => ({ ...current, tour: true, room: null, photo: null }));
 
   const plan = typology.plans.find((item) => item.id === planId) ?? typology.plans[0];
   const activeRoom = ROOMS_360.find((item) => item.id === room) ?? null;
   const photoTabs = photoTabsForFloor(floor);
   const activePhoto = photoTabs.find((item) => item.id === photo) ?? null;
-  const showingPlan = !activeRoom && !activePhoto;
+  const tour3d = TOUR_3D_BY_FLOOR[floor] ?? null;
+  const showingTour = tour && tour3d !== null;
+  const showingPlan = !activeRoom && !activePhoto && !showingTour;
 
   return (
     <section className="visual-explorer" aria-label="Explorador visual de la vivienda">
@@ -436,10 +455,15 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
         </strong>
         <small>{typology.detail}</small>
       </div>
-      <div className="visual-tabs" role="tablist" aria-label="Plano, estancias en 360° y fotos">
+      <div className="visual-tabs" role="tablist" aria-label="Plano, recorrido 3D, estancias en 360° y fotos">
         <button type="button" role="tab" aria-selected={showingPlan} className={showingPlan ? "active" : ""} onClick={() => setPhoto(null)}>
           Plano
         </button>
+        {tour3d && (
+          <button type="button" role="tab" aria-selected={showingTour} className={showingTour ? "active" : ""} onClick={setTour}>
+            {tour3d.label}
+          </button>
+        )}
         {ROOMS_360.map((item) => (
           <button
             key={item.id}
@@ -465,7 +489,19 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
           </button>
         ))}
       </div>
-      {activeRoom ? (
+      {showingTour && tour3d ? (
+        <figure className="visual-tour3d">
+          <iframe
+            src={tour3d.src}
+            title={`Recorrido 3D de la tipología ${typology.name} (planta ${floor})`}
+            allowFullScreen
+            loading="lazy"
+          />
+          <figcaption>
+            Modelo 3D orientativo generado a partir del plano de la tipología {typology.name}; no es material oficial del proyecto ARAYA.
+          </figcaption>
+        </figure>
+      ) : activeRoom ? (
         // Sin key por estancia: la misma instancia del visor reutiliza su
         // contexto WebGL y solo cambia la textura al cambiar de panorama.
         <PanoramaViewer src={activeRoom.src} label={activeRoom.label} />
