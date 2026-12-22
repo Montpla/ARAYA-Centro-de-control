@@ -4,8 +4,8 @@
 // plano interactivo existente). No lee ni modifica el modelo vivo: solo
 // muestra material gráfico del proyecto ARAYA (planos renderizados por
 // tipología y panoramas 360° por estancia publicados en la web oficial, y
-// los renders del edificio tipo y del residencial facilitados por el
-// dueño), servido desde public/explorador/. La tipología se deduce de la
+// los renders del edificio tipo, del residencial y las fotos por estancia
+// facilitados por el dueño), servido desde public/explorador/. La tipología se deduce de la
 // planta, igual que en la web oficial: planta 1 Garden, planta 2 Balcony
 // Flex, planta 3 Sunset.
 
@@ -47,8 +47,7 @@ export function typologyForFloor(floor: number): Typology {
   return TYPOLOGIES[floor] ?? TYPOLOGIES[1];
 }
 
-// Estancias con panorama 360° oficial. Baño y patio/balcón/terraza no tienen
-// panorama publicado en la web oficial: no se ofrecen (no se inventa material).
+// Estancias con panorama 360° oficial, publicado en la web del proyecto.
 const ROOMS_360 = [
   { id: "sala", label: "Sala", src: "/explorador/360-sala.jpg" },
   { id: "cocina", label: "Cocina", src: "/explorador/360-cocina.jpg" },
@@ -58,13 +57,88 @@ const ROOMS_360 = [
 
 type RoomId = (typeof ROOMS_360)[number]["id"];
 
+// Estancias sin panorama 360° publicado: se muestran como foto (imagen
+// normal, sin visor) con los renders facilitados por el dueño. Baño y
+// vestidor se ofrecen en todas las tipologías; el espacio exterior depende
+// de la planta, como en el propio proyecto: balcón en plantas 1 y 2
+// (Garden y Balcony Flex) y terraza solo en la planta 3 (Sunset). La sala
+// y la habitación secundaria también tienen foto, además de su 360°.
+type PhotoTab = {
+  id: string;
+  label: string;
+  images: Array<{ src: string; alt: string; caption: string }>;
+};
+
+function photoTabsForFloor(floor: number): PhotoTab[] {
+  const exterior: PhotoTab =
+    floor === 3
+      ? {
+          id: "terraza",
+          label: "Terraza",
+          images: [
+            {
+              src: "/explorador/foto-terraza.jpg",
+              alt: "Terraza superior de la tipología Sunset, con pérgola",
+              caption: "Terraza superior con pérgola",
+            },
+          ],
+        }
+      : {
+          id: "balcon",
+          label: "Balcón",
+          images: [
+            {
+              src: "/explorador/foto-balcon.jpg",
+              alt: "Balcón de la vivienda",
+              caption: "Balcón",
+            },
+            {
+              src: "/explorador/foto-sala-balcon.jpg",
+              alt: "Sala de la vivienda con salida al balcón",
+              caption: "La sala con salida al balcón",
+            },
+          ],
+        };
+  return [
+    {
+      id: "sala-foto",
+      label: "Sala",
+      images: [{ src: "/explorador/foto-sala.jpg", alt: "Sala de la vivienda", caption: "Sala" }],
+    },
+    {
+      id: "hab-secundaria-foto",
+      label: "Habitación secundaria",
+      images: [
+        {
+          src: "/explorador/foto-hab-secundaria.jpg",
+          alt: "Habitación secundaria de la vivienda, con dos camas",
+          caption: "Habitación secundaria",
+        },
+      ],
+    },
+    {
+      id: "bano",
+      label: "Baño",
+      images: [{ src: "/explorador/foto-bano.jpg", alt: "Baño de la vivienda", caption: "Baño" }],
+    },
+    {
+      id: "vestidor",
+      label: "Vestidor",
+      images: [{ src: "/explorador/foto-vestidor.jpg", alt: "Vestidor de la vivienda", caption: "Vestidor" }],
+    },
+    exterior,
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // Visor 360° mínimo (WebGL, sin dependencias): pinta el panorama
 // equirectangular en un quad con un shader y permite arrastrar para mirar
-// alrededor y usar la rueda para acercar/alejar. Si WebGL no está disponible
-// o la imagen supera el tamaño máximo de textura del equipo, reduce la
-// imagen con un canvas 2D antes de subirla como textura; si ni así es
-// posible, muestra la imagen plana como alternativa.
+// alrededor y usar la rueda para acercar/alejar. Usa un único contexto
+// WebGL por instancia, reutilizado entre panoramas (ver glRef más abajo).
+// Si WebGL no está disponible o la imagen supera el tamaño máximo de
+// textura del equipo, reduce la imagen con un canvas 2D antes de subirla
+// como textura; si ni así es posible, muestra la imagen plana como
+// alternativa.
 // ---------------------------------------------------------------------------
 
 const VERT_SRC = `
@@ -116,20 +190,46 @@ function compileShader(gl: WebGLRenderingContext, type: number, source: string) 
 
 function PanoramaViewer({ src, label }: { src: string; label: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Contexto WebGL de la instancia: se crea una sola vez sobre el mismo
+  // canvas y se reutiliza al cambiar de panorama (el padre ya no remonta el
+  // visor por estancia). Crear un contexto nuevo en cada cambio de pestaña
+  // agotaba el límite de contextos de Safari en iOS y los panoramas
+  // siguientes al primero salían en negro; por eso el efecto de abajo solo
+  // sustituye la textura sobre el contexto compartido.
+  const glRef = useRef<WebGLRenderingContext | null>(null);
   // El fallo se anota con el src al que pertenece, para no arrastrarlo al
   // cambiar de estancia sin necesidad de un efecto que reinicie estado.
   const [failedFor, setFailedFor] = useState<string | null>(null);
   const failed = failedFor === src;
   const setFailed = useCallback(() => setFailedFor(src), [src]);
 
+  // Solo al desmontar el visor se libera el contexto de forma inmediata;
+  // sin esto el navegador lo retiene hasta el recolector de basura y los
+  // contextos se acumulan al abrir y cerrar fichas.
+  useEffect(() => {
+    return () => {
+      const gl = glRef.current;
+      glRef.current = null;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    };
+  }, []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
-    if (!gl) {
+    const gl = glRef.current ?? canvas.getContext("webgl", { antialias: true, alpha: false });
+    if (!gl || gl.isContextLost()) {
       setFailed();
       return;
     }
+    glRef.current = gl;
+    // Si el navegador retira el contexto (presión de memoria en iOS), se
+    // pasa a la imagen plana en vez de dejar el canvas en negro.
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      setFailed();
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
     const vert = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
     const frag = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
     const program = gl.createProgram();
@@ -253,6 +353,9 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
     raf = requestAnimationFrame(render);
 
     return () => {
+      // Limpieza al cambiar de panorama: se borran la textura y los
+      // recursos de ESTE src, pero el contexto se conserva (es el de la
+      // instancia, en glRef) para reutilizarlo con el panorama siguiente.
       disposed = true;
       cancelAnimationFrame(raf);
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -260,6 +363,7 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       gl.deleteTexture(texture);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
@@ -286,8 +390,9 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Explorador de una vivienda: plano renderizado de su tipología y, por
-// estancia, el panorama 360° oficial. Se inserta como añadido en la ficha de
+// Explorador de una vivienda: plano renderizado de su tipología, por
+// estancia el panorama 360° oficial donde lo hay, y foto donde no hay
+// panorama (o como complemento). Se inserta como añadido en la ficha de
 // apartamento existente; no sustituye ningún dato de la ficha.
 // ---------------------------------------------------------------------------
 
@@ -297,21 +402,29 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
   // el estado recuerda a qué vivienda pertenece y se ajusta durante el
   // renderizado si ya no coincide (patrón recomendado por React).
   const instanceKey = `${floor}|${unitCode ?? ""}`;
-  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null }>({
+  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null; photo: string | null }>({
     forKey: instanceKey,
     planId: typology.plans[0].id,
     room: null,
+    photo: null,
   });
   if (selection.forKey !== instanceKey) {
-    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null });
+    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null, photo: null });
   }
   const planId = selection.planId;
   const room = selection.room;
+  const photo = selection.photo;
   const setPlanId = (id: string) => setSelection((current) => ({ ...current, planId: id }));
-  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id }));
+  // Estancia 360° y foto se excluyen: al elegir una se limpia la otra, y el
+  // plano es la vista cuando no hay ninguna de las dos.
+  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id, photo: null }));
+  const setPhoto = (id: string | null) => setSelection((current) => ({ ...current, photo: id, room: null }));
 
   const plan = typology.plans.find((item) => item.id === planId) ?? typology.plans[0];
   const activeRoom = ROOMS_360.find((item) => item.id === room) ?? null;
+  const photoTabs = photoTabsForFloor(floor);
+  const activePhoto = photoTabs.find((item) => item.id === photo) ?? null;
+  const showingPlan = !activeRoom && !activePhoto;
 
   return (
     <section className="visual-explorer" aria-label="Explorador visual de la vivienda">
@@ -323,8 +436,8 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
         </strong>
         <small>{typology.detail}</small>
       </div>
-      <div className="visual-tabs" role="tablist" aria-label="Plano y estancias en 360°">
-        <button type="button" role="tab" aria-selected={room === null} className={room === null ? "active" : ""} onClick={() => setRoom(null)}>
+      <div className="visual-tabs" role="tablist" aria-label="Plano, estancias en 360° y fotos">
+        <button type="button" role="tab" aria-selected={showingPlan} className={showingPlan ? "active" : ""} onClick={() => setPhoto(null)}>
           Plano
         </button>
         {ROOMS_360.map((item) => (
@@ -339,9 +452,35 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
             {item.label} 360°
           </button>
         ))}
+        {photoTabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={photo === item.id}
+            className={photo === item.id ? "active" : ""}
+            onClick={() => setPhoto(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
       {activeRoom ? (
-        <PanoramaViewer key={activeRoom.id} src={activeRoom.src} label={activeRoom.label} />
+        // Sin key por estancia: la misma instancia del visor reutiliza su
+        // contexto WebGL y solo cambia la textura al cambiar de panorama.
+        <PanoramaViewer src={activeRoom.src} label={activeRoom.label} />
+      ) : activePhoto ? (
+        <div className="visual-photos">
+          {activePhoto.images.map((image) => (
+            <figure key={image.src} className="visual-plan">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={image.src} alt={image.alt} />
+              <figcaption>
+                {image.caption}. Imagen del proyecto ARAYA (foto, sin recorrido 360°).
+              </figcaption>
+            </figure>
+          ))}
+        </div>
       ) : (
         <figure className="visual-plan">
           {/* eslint-disable-next-line @next/next/no-img-element */}
