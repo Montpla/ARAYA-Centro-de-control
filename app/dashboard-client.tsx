@@ -61,6 +61,7 @@ import {
 } from "../lib/subida-directa";
 import type { EtagState } from "../lib/conditional-fetch";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
+import { BuildingVisualPicker, UnitVisualExplorer } from "./unit-visual-explorer";
 import { describeSafetySource } from "../lib/safety-source";
 import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
 import {
@@ -3825,6 +3826,13 @@ function SitePlan({
             <span>Fin previsto<strong>{planBuilding.forecastFinish}</strong></span>
             <span>Desvío<strong>{planBuilding.deviationDays > 0 ? `+${planBuilding.deviationDays}` : planBuilding.deviationDays} días</strong></span>
           </div>
+          <BuildingVisualPicker
+            building={planBuilding}
+            onSelectUnit={(unit) => {
+              setSelectedUnit({ building: planBuilding, unit });
+              setPlanBuilding(null);
+            }}
+          />
           <div className="picker-units">
             {planBuilding.units.map((unit) => (
               <button
@@ -3860,6 +3868,7 @@ function SitePlan({
             <span className="section-kicker">FICHA DE APARTAMENTO</span>
             <h3>Apartamento {selectedUnit.unit.code}</h3>
           </div>
+          <UnitVisualExplorer floor={selectedUnit.unit.floor} unitCode={selectedUnit.unit.code} />
           <div className="unit-inspector-grid">
             <span>Edificio<strong>{selectedUnit.building.shortName}</strong></span>
             <span>Planta<strong>{selectedUnit.unit.floor}</strong></span>
@@ -4216,6 +4225,7 @@ function UnitDetailPanel({
       <button className="close-button" onClick={onClose} aria-label="Cerrar detalle">×</button>
       <span className="section-kicker">FICHA INDIVIDUAL DE APARTAMENTO</span>
       <h3>{unit.code}</h3>
+      <UnitVisualExplorer floor={unit.floor} unitCode={unit.code} />
       <div className="unit-inspector-grid">
         <span>Edificio<strong>TH-{building.shortName.padStart(2, "0")}</strong></span>
         <span>Planta<strong>{unit.floor}</strong></span>
