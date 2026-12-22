@@ -14516,6 +14516,50 @@ button.financial-detail-row:focus-visible {
 .visual-floor-layer strong { font-size: .92rem; }
 .visual-floor-layer small { color: var(--muted); font-size: .76rem; }
 .visual-floor-layer.active { border-color: #242722; background: #f1ecdf; }
+.visual-building-image { margin: 0; display: grid; gap: 8px; }
+.visual-building-frame { position: relative; }
+.visual-building-frame img { display: block; }
+.visual-building-image img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.visual-building-image figcaption { color: var(--muted); font-size: .78rem; }
+.visual-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.visual-band-label {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 18, 16, .78);
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  opacity: 0;
+  transition: opacity .15s ease;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.visual-band:hover,
+.visual-band:focus-visible { background: rgba(163, 70, 44, .13); outline: 2px solid rgba(163, 70, 44, .45); outline-offset: -2px; }
+.visual-band:hover .visual-band-label,
+.visual-band:focus-visible .visual-band-label,
+.visual-band.active .visual-band-label { opacity: 1; }
+.visual-band.active { background: rgba(163, 70, 44, .16); outline: 2px solid #a3462c; outline-offset: -2px; }
 .visual-floor-detail { display: grid; gap: 10px; }
 .visual-floor-units { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .visual-unit-button {

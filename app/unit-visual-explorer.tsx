@@ -2,10 +2,12 @@
 
 // Explorador visual de vivienda y de edificio tipo (capa añadida sobre el
 // plano interactivo existente). No lee ni modifica el modelo vivo: solo
-// muestra el material oficial publicado por el proyecto ARAYA (planos
-// renderizados por tipología y panoramas 360° por estancia), servido desde
-// public/explorador/. La tipología se deduce de la planta, igual que en la
-// web oficial: planta 1 Garden, planta 2 Balcony Flex, planta 3 Sunset.
+// muestra material gráfico del proyecto ARAYA (planos renderizados por
+// tipología y panoramas 360° por estancia publicados en la web oficial, y
+// los renders del edificio tipo y del residencial facilitados por el
+// dueño), servido desde public/explorador/. La tipología se deduce de la
+// planta, igual que en la web oficial: planta 1 Garden, planta 2 Balcony
+// Flex, planta 3 Sunset.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Building, Unit } from "./demo-data";
@@ -368,13 +370,92 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
 }
 
 // ---------------------------------------------------------------------------
-// Vista del edificio tipo por plantas apiladas y pinchables, para el
-// selector de edificio del plano. Todos los edificios de ARAYA comparten el
-// mismo modelo (3 plantas, una tipología por planta), así que la vista es la
-// del edificio tipo. Al elegir planta se muestra su plano y sus viviendas;
-// el clic en una vivienda reutiliza el mismo comportamiento que ya tiene la
-// botonera actual del selector (lo decide el onSelectUnit del padre).
+// Vista del edificio tipo para el selector de edificio del plano. Todos los
+// edificios de ARAYA comparten el mismo modelo (3 plantas, una tipología
+// por planta), así que la vista es la del edificio tipo. Tres modos: el
+// render aislado del edificio (vista 3D), el render frontal y la lista de
+// plantas apiladas; en los renders las plantas se pinchan directamente
+// sobre la imagen, por bandas horizontales. Las bandas son aproximadas:
+// sobre un render en perspectiva no hay una separación exacta entre
+// plantas, así que cada banda cubre la franja donde se ven las viviendas
+// de esa planta (la planta 3 incluye la cubierta con la pérgola, que es
+// su terraza). Al elegir planta se muestra su plano y sus viviendas; el
+// clic en una vivienda reutiliza el mismo comportamiento que ya tiene la
+// botonera actual del selector (lo decide el onSelectUnit del padre). Si
+// un render no carga, se pasa a la lista de plantas.
 // ---------------------------------------------------------------------------
+
+type BuildingViewId = "tipo3d" | "frontal" | "plantas";
+
+const BUILDING_IMAGES: Record<
+  Exclude<BuildingViewId, "plantas">,
+  { src: string; alt: string; bands: Record<number, { top: number; height: number }> }
+> = {
+  // Render aislado sobre base circular (1170×943): la cubierta arranca en
+  // el 13 % del alto y la franja de arbustos/aparcamiento en el 74 %.
+  tipo3d: {
+    src: "/explorador/edificio-tipo-3d.jpg",
+    alt: "Render del edificio tipo de ARAYA visto en tres cuartos",
+    bands: {
+      3: { top: 13, height: 34 },
+      2: { top: 47, height: 13 },
+      1: { top: 60, height: 14 },
+    },
+  },
+  // Render frontal (1170×944): la cubierta arranca en el 15 % del alto y
+  // la franja de aparcamiento en el 81 %.
+  frontal: {
+    src: "/explorador/edificio-frontal.jpg",
+    alt: "Render frontal del edificio tipo de ARAYA",
+    bands: {
+      3: { top: 15, height: 34 },
+      2: { top: 49, height: 16 },
+      1: { top: 65, height: 16 },
+    },
+  },
+};
+
+function BuildingImageView({
+  view,
+  floor,
+  onSelectFloor,
+  onImageError,
+}: {
+  view: Exclude<BuildingViewId, "plantas">;
+  floor: number | null;
+  onSelectFloor: (floor: number) => void;
+  onImageError: (view: Exclude<BuildingViewId, "plantas">) => void;
+}) {
+  const image = BUILDING_IMAGES[view];
+  return (
+    <figure className="visual-building-image">
+      <div className="visual-building-frame">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={image.src} alt={image.alt} onError={() => onImageError(view)} />
+        {[3, 2, 1].map((item) => {
+          const band = image.bands[item];
+          const info = typologyForFloor(item);
+          return (
+            <button
+              key={item}
+              type="button"
+              className={`visual-band ${floor === item ? "active" : ""}`}
+              style={{ top: `${band.top}%`, height: `${band.height}%` }}
+              aria-pressed={floor === item}
+              aria-label={`Planta ${item}, tipología ${info.name}`}
+              onClick={() => onSelectFloor(item)}
+            >
+              <span className="visual-band-label">
+                Planta {item} · {info.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <figcaption>Edificio tipo de ARAYA: pincha una planta sobre la imagen.</figcaption>
+    </figure>
+  );
+}
 
 export function BuildingVisualPicker({
   building,
@@ -384,6 +465,15 @@ export function BuildingVisualPicker({
   onSelectUnit: (unit: Unit) => void;
 }) {
   const [floor, setFloor] = useState<number | null>(null);
+  const [view, setView] = useState<BuildingViewId>("tipo3d");
+  const [failedViews, setFailedViews] = useState<Array<Exclude<BuildingViewId, "plantas">>>([]);
+  // Si el render de la vista actual no carga, esa vista queda descartada y
+  // se muestra la lista de plantas (que no depende de ninguna imagen).
+  const effectiveView: BuildingViewId = view !== "plantas" && failedViews.includes(view) ? "plantas" : view;
+  const onImageError = useCallback((failed: Exclude<BuildingViewId, "plantas">) => {
+    setFailedViews((current) => (current.includes(failed) ? current : [...current, failed]));
+  }, []);
+  const toggleFloor = (item: number) => setFloor(floor === item ? null : item);
   const floorsTopDown = [3, 2, 1];
   const floorUnits = floor === null ? [] : building.units.filter((unit) => unit.floor === floor);
   const typology = floor === null ? null : typologyForFloor(floor);
@@ -391,27 +481,62 @@ export function BuildingVisualPicker({
   return (
     <section className="visual-building" aria-label="Edificio tipo por plantas">
       <span className="visual-kicker">EDIFICIO TIPO · PINCHA UNA PLANTA</span>
-      <div className="visual-floors">
-        {floorsTopDown.map((item) => {
-          const info = typologyForFloor(item);
-          const count = building.units.filter((unit) => unit.floor === item).length;
-          return (
-            <button
-              key={item}
-              type="button"
-              className={`visual-floor-layer floor-${item} ${floor === item ? "active" : ""}`}
-              aria-pressed={floor === item}
-              onClick={() => setFloor(floor === item ? null : item)}
-            >
-              <span>Planta {item}</span>
-              <strong>{info.name}</strong>
-              <small>
-                {info.detail.split("·")[1]?.trim() ?? info.detail} · {count} apartamentos
-              </small>
-            </button>
-          );
-        })}
+      <div className="visual-tabs" role="tablist" aria-label="Vista del edificio tipo">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "tipo3d"}
+          className={effectiveView === "tipo3d" ? "active" : ""}
+          disabled={failedViews.includes("tipo3d")}
+          onClick={() => setView("tipo3d")}
+        >
+          Vista 3D
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "frontal"}
+          className={effectiveView === "frontal" ? "active" : ""}
+          disabled={failedViews.includes("frontal")}
+          onClick={() => setView("frontal")}
+        >
+          Vista frontal
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "plantas"}
+          className={effectiveView === "plantas" ? "active" : ""}
+          onClick={() => setView("plantas")}
+        >
+          Plantas
+        </button>
       </div>
+      {effectiveView !== "plantas" ? (
+        <BuildingImageView view={effectiveView} floor={floor} onSelectFloor={toggleFloor} onImageError={onImageError} />
+      ) : (
+        <div className="visual-floors">
+          {floorsTopDown.map((item) => {
+            const info = typologyForFloor(item);
+            const count = building.units.filter((unit) => unit.floor === item).length;
+            return (
+              <button
+                key={item}
+                type="button"
+                className={`visual-floor-layer floor-${item} ${floor === item ? "active" : ""}`}
+                aria-pressed={floor === item}
+                onClick={() => setFloor(floor === item ? null : item)}
+              >
+                <span>Planta {item}</span>
+                <strong>{info.name}</strong>
+                <small>
+                  {info.detail.split("·")[1]?.trim() ?? info.detail} · {count} apartamentos
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {floor !== null && typology && (
         <div className="visual-floor-detail">
           <figure className="visual-plan compact">
