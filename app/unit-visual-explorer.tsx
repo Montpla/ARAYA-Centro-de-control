@@ -1,0 +1,562 @@
+"use client";
+
+// Explorador visual de vivienda y de edificio tipo (capa añadida sobre el
+// plano interactivo existente). No lee ni modifica el modelo vivo: solo
+// muestra material gráfico del proyecto ARAYA (planos renderizados por
+// tipología y panoramas 360° por estancia publicados en la web oficial, y
+// los renders del edificio tipo y del residencial facilitados por el
+// dueño), servido desde public/explorador/. La tipología se deduce de la
+// planta, igual que en la web oficial: planta 1 Garden, planta 2 Balcony
+// Flex, planta 3 Sunset.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Building, Unit } from "./demo-data";
+
+type Typology = {
+  name: string;
+  detail: string;
+  // Plano por defecto y variantes opcionales (Sunset publica dos).
+  plans: Array<{ id: string; label: string; src: string }>;
+};
+
+const TYPOLOGIES: Record<number, Typology> = {
+  1: {
+    name: "Garden",
+    detail: "Planta 1 · 86 m² + 40 m² de patio privado",
+    plans: [{ id: "garden", label: "Plano Garden", src: "/explorador/plano-garden.png" }],
+  },
+  2: {
+    // En la planta 2 la web oficial publica Balcony y Balcony Flex; el modelo
+    // de datos no distingue la tipología por unidad, así que se muestra la
+    // Flex (la versión vigente en la web oficial) y queda constancia aquí.
+    name: "Balcony Flex",
+    detail: "Planta 2 · 86 m² con balcón",
+    plans: [{ id: "balcony-flex", label: "Plano Balcony Flex", src: "/explorador/plano-balcony-flex.webp" }],
+  },
+  3: {
+    name: "Sunset",
+    detail: "Planta 3 · 86 m² + 34 m² de terraza privada",
+    plans: [
+      { id: "sunset-pa", label: "Variante A", src: "/explorador/plano-sunset-pa.png" },
+      { id: "sunset-pb", label: "Variante B", src: "/explorador/plano-sunset-pb.png" },
+    ],
+  },
+};
+
+export function typologyForFloor(floor: number): Typology {
+  return TYPOLOGIES[floor] ?? TYPOLOGIES[1];
+}
+
+// Estancias con panorama 360° oficial. Baño y patio/balcón/terraza no tienen
+// panorama publicado en la web oficial: no se ofrecen (no se inventa material).
+const ROOMS_360 = [
+  { id: "sala", label: "Sala", src: "/explorador/360-sala.jpg" },
+  { id: "cocina", label: "Cocina", src: "/explorador/360-cocina.jpg" },
+  { id: "hab-principal", label: "Habitación principal", src: "/explorador/360-hab-principal.jpg" },
+  { id: "hab-secundaria", label: "Habitación secundaria", src: "/explorador/360-hab-secundaria.jpg" },
+] as const;
+
+type RoomId = (typeof ROOMS_360)[number]["id"];
+
+// ---------------------------------------------------------------------------
+// Visor 360° mínimo (WebGL, sin dependencias): pinta el panorama
+// equirectangular en un quad con un shader y permite arrastrar para mirar
+// alrededor y usar la rueda para acercar/alejar. Si WebGL no está disponible
+// o la imagen supera el tamaño máximo de textura del equipo, reduce la
+// imagen con un canvas 2D antes de subirla como textura; si ni así es
+// posible, muestra la imagen plana como alternativa.
+// ---------------------------------------------------------------------------
+
+const VERT_SRC = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+const FRAG_SRC = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform float uYaw;
+uniform float uPitch;
+uniform float uFov;
+uniform float uAspect;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  p.x *= uAspect;
+  float f = 1.0 / tan(uFov * 0.5);
+  vec3 dir = normalize(vec3(p.x, p.y, -f));
+  float cp = cos(uPitch);
+  float sp = sin(uPitch);
+  dir = vec3(dir.x, cp * dir.y - sp * dir.z, sp * dir.y + cp * dir.z);
+  float cy = cos(uYaw);
+  float sy = sin(uYaw);
+  dir = vec3(cy * dir.x + sy * dir.z, dir.y, -sy * dir.x + cy * dir.z);
+  float lon = atan(dir.x, -dir.z);
+  float lat = asin(clamp(dir.y, -1.0, 1.0));
+  vec2 uv = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
+  gl_FragColor = texture2D(uTex, uv);
+}
+`;
+
+function compileShader(gl: WebGLRenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function PanoramaViewer({ src, label }: { src: string; label: string }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // El fallo se anota con el src al que pertenece, para no arrastrarlo al
+  // cambiar de estancia sin necesidad de un efecto que reinicie estado.
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const failed = failedFor === src;
+  const setFailed = useCallback(() => setFailedFor(src), [src]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const gl = canvas.getContext("webgl", { antialias: true, alpha: false });
+    if (!gl) {
+      setFailed();
+      return;
+    }
+    const vert = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+    const frag = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+    const program = gl.createProgram();
+    if (!vert || !frag || !program) {
+      setFailed();
+      return;
+    }
+    gl.attachShader(program, vert);
+    gl.attachShader(program, frag);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      setFailed();
+      return;
+    }
+    gl.useProgram(program);
+
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(program, "aPos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const uTex = gl.getUniformLocation(program, "uTex");
+    const uYaw = gl.getUniformLocation(program, "uYaw");
+    const uPitch = gl.getUniformLocation(program, "uPitch");
+    const uFov = gl.getUniformLocation(program, "uFov");
+    const uAspect = gl.getUniformLocation(program, "uAspect");
+
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    // Textura 1x1 provisional mientras carga la imagen.
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([24, 28, 34]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    let disposed = false;
+    const image = new Image();
+    image.onload = () => {
+      if (disposed) return;
+      const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      let source: TexImageSource = image;
+      if (image.naturalWidth > maxSize || image.naturalHeight > maxSize) {
+        const scale = Math.min(maxSize / image.naturalWidth, maxSize / image.naturalHeight);
+        const off = document.createElement("canvas");
+        off.width = Math.floor(image.naturalWidth * scale);
+        off.height = Math.floor(image.naturalHeight * scale);
+        const ctx = off.getContext("2d");
+        if (!ctx) {
+          setFailed();
+          return;
+        }
+        ctx.drawImage(image, 0, 0, off.width, off.height);
+        source = off;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
+    };
+    image.onerror = () => {
+      if (!disposed) setFailed();
+    };
+    image.src = src;
+
+    const view = { yaw: 0, pitch: 0, fov: (75 * Math.PI) / 180 };
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    const onPointerDown = (event: PointerEvent) => {
+      dragging = true;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!dragging) return;
+      const dx = event.clientX - lastX;
+      const dy = event.clientY - lastY;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      view.yaw += dx * 0.0032;
+      view.pitch = Math.max(-1.35, Math.min(1.35, view.pitch + dy * 0.0032));
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      dragging = false;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    };
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const next = view.fov + Math.sign(event.deltaY) * 0.08;
+      view.fov = Math.max((35 * Math.PI) / 180, Math.min((95 * Math.PI) / 180, next));
+    };
+    canvas.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("pointermove", onPointerMove);
+    canvas.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("pointercancel", onPointerUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+
+    let raf = 0;
+    const render = () => {
+      if (disposed) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1i(uTex, 0);
+      gl.uniform1f(uYaw, view.yaw);
+      gl.uniform1f(uPitch, view.pitch);
+      gl.uniform1f(uFov, view.fov);
+      gl.uniform1f(uAspect, canvas.width / canvas.height);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      raf = requestAnimationFrame(render);
+    };
+    raf = requestAnimationFrame(render);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerUp);
+      canvas.removeEventListener("wheel", onWheel);
+      gl.deleteTexture(texture);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.deleteShader(vert);
+      gl.deleteShader(frag);
+    };
+  }, [src, setFailed]);
+
+  if (failed) {
+    return (
+      <figure className="visual-pano-fallback">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`Panorama de ${label}`} />
+        <figcaption>Vista panorámica de {label} (imagen plana: el visor 360° no está disponible en este equipo).</figcaption>
+      </figure>
+    );
+  }
+  return (
+    <div className="visual-pano">
+      <canvas ref={canvasRef} className="visual-pano-canvas" role="img" aria-label={`Recorrido 360° de ${label}: arrastra para mirar alrededor`} />
+      <span className="visual-pano-hint">360° · arrastra para mirar alrededor</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Explorador de una vivienda: plano renderizado de su tipología y, por
+// estancia, el panorama 360° oficial. Se inserta como añadido en la ficha de
+// apartamento existente; no sustituye ningún dato de la ficha.
+// ---------------------------------------------------------------------------
+
+export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCode?: string }) {
+  const typology = typologyForFloor(floor);
+  // Al cambiar de vivienda/planta se vuelve al plano y a la primera variante:
+  // el estado recuerda a qué vivienda pertenece y se ajusta durante el
+  // renderizado si ya no coincide (patrón recomendado por React).
+  const instanceKey = `${floor}|${unitCode ?? ""}`;
+  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null }>({
+    forKey: instanceKey,
+    planId: typology.plans[0].id,
+    room: null,
+  });
+  if (selection.forKey !== instanceKey) {
+    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null });
+  }
+  const planId = selection.planId;
+  const room = selection.room;
+  const setPlanId = (id: string) => setSelection((current) => ({ ...current, planId: id }));
+  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id }));
+
+  const plan = typology.plans.find((item) => item.id === planId) ?? typology.plans[0];
+  const activeRoom = ROOMS_360.find((item) => item.id === room) ?? null;
+
+  return (
+    <section className="visual-explorer" aria-label="Explorador visual de la vivienda">
+      <div className="visual-explorer-head">
+        <span className="visual-kicker">PLANO Y RECORRIDO 360°</span>
+        <strong>
+          Tipología {typology.name}
+          {unitCode ? ` · Apartamento ${unitCode}` : ""}
+        </strong>
+        <small>{typology.detail}</small>
+      </div>
+      <div className="visual-tabs" role="tablist" aria-label="Plano y estancias en 360°">
+        <button type="button" role="tab" aria-selected={room === null} className={room === null ? "active" : ""} onClick={() => setRoom(null)}>
+          Plano
+        </button>
+        {ROOMS_360.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={room === item.id}
+            className={room === item.id ? "active" : ""}
+            onClick={() => setRoom(item.id)}
+          >
+            {item.label} 360°
+          </button>
+        ))}
+      </div>
+      {activeRoom ? (
+        <PanoramaViewer key={activeRoom.id} src={activeRoom.src} label={activeRoom.label} />
+      ) : (
+        <figure className="visual-plan">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={plan.src} alt={`Plano renderizado de la tipología ${typology.name}`} />
+          {typology.plans.length > 1 && (
+            <div className="visual-plan-variants" role="tablist" aria-label="Variantes del plano">
+              {typology.plans.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={plan.id === item.id}
+                  className={plan.id === item.id ? "active" : ""}
+                  onClick={() => setPlanId(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <figcaption>Plano oficial de la tipología publicado por el proyecto ARAYA.</figcaption>
+        </figure>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Vista del edificio tipo para el selector de edificio del plano. Todos los
+// edificios de ARAYA comparten el mismo modelo (3 plantas, una tipología
+// por planta), así que la vista es la del edificio tipo. Tres modos: el
+// render aislado del edificio (vista 3D), el render frontal y la lista de
+// plantas apiladas; en los renders las plantas se pinchan directamente
+// sobre la imagen, por bandas horizontales. Las bandas son aproximadas:
+// sobre un render en perspectiva no hay una separación exacta entre
+// plantas, así que cada banda cubre la franja donde se ven las viviendas
+// de esa planta (la planta 3 incluye la cubierta con la pérgola, que es
+// su terraza). Al elegir planta se muestra su plano y sus viviendas; el
+// clic en una vivienda reutiliza el mismo comportamiento que ya tiene la
+// botonera actual del selector (lo decide el onSelectUnit del padre). Si
+// un render no carga, se pasa a la lista de plantas.
+// ---------------------------------------------------------------------------
+
+type BuildingViewId = "tipo3d" | "frontal" | "plantas";
+
+const BUILDING_IMAGES: Record<
+  Exclude<BuildingViewId, "plantas">,
+  { src: string; alt: string; bands: Record<number, { top: number; height: number }> }
+> = {
+  // Render aislado sobre base circular (1170×943): la cubierta arranca en
+  // el 13 % del alto y la franja de arbustos/aparcamiento en el 74 %.
+  tipo3d: {
+    src: "/explorador/edificio-tipo-3d.jpg",
+    alt: "Render del edificio tipo de ARAYA visto en tres cuartos",
+    bands: {
+      3: { top: 13, height: 34 },
+      2: { top: 47, height: 13 },
+      1: { top: 60, height: 14 },
+    },
+  },
+  // Render frontal (1170×944): la cubierta arranca en el 15 % del alto y
+  // la franja de aparcamiento en el 81 %.
+  frontal: {
+    src: "/explorador/edificio-frontal.jpg",
+    alt: "Render frontal del edificio tipo de ARAYA",
+    bands: {
+      3: { top: 15, height: 34 },
+      2: { top: 49, height: 16 },
+      1: { top: 65, height: 16 },
+    },
+  },
+};
+
+function BuildingImageView({
+  view,
+  floor,
+  onSelectFloor,
+  onImageError,
+}: {
+  view: Exclude<BuildingViewId, "plantas">;
+  floor: number | null;
+  onSelectFloor: (floor: number) => void;
+  onImageError: (view: Exclude<BuildingViewId, "plantas">) => void;
+}) {
+  const image = BUILDING_IMAGES[view];
+  return (
+    <figure className="visual-building-image">
+      <div className="visual-building-frame">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={image.src} alt={image.alt} onError={() => onImageError(view)} />
+        {[3, 2, 1].map((item) => {
+          const band = image.bands[item];
+          const info = typologyForFloor(item);
+          return (
+            <button
+              key={item}
+              type="button"
+              className={`visual-band ${floor === item ? "active" : ""}`}
+              style={{ top: `${band.top}%`, height: `${band.height}%` }}
+              aria-pressed={floor === item}
+              aria-label={`Planta ${item}, tipología ${info.name}`}
+              onClick={() => onSelectFloor(item)}
+            >
+              <span className="visual-band-label">
+                Planta {item} · {info.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <figcaption>Edificio tipo de ARAYA: pincha una planta sobre la imagen.</figcaption>
+    </figure>
+  );
+}
+
+export function BuildingVisualPicker({
+  building,
+  onSelectUnit,
+}: {
+  building: Building;
+  onSelectUnit: (unit: Unit) => void;
+}) {
+  const [floor, setFloor] = useState<number | null>(null);
+  const [view, setView] = useState<BuildingViewId>("tipo3d");
+  const [failedViews, setFailedViews] = useState<Array<Exclude<BuildingViewId, "plantas">>>([]);
+  // Si el render de la vista actual no carga, esa vista queda descartada y
+  // se muestra la lista de plantas (que no depende de ninguna imagen).
+  const effectiveView: BuildingViewId = view !== "plantas" && failedViews.includes(view) ? "plantas" : view;
+  const onImageError = useCallback((failed: Exclude<BuildingViewId, "plantas">) => {
+    setFailedViews((current) => (current.includes(failed) ? current : [...current, failed]));
+  }, []);
+  const toggleFloor = (item: number) => setFloor(floor === item ? null : item);
+  const floorsTopDown = [3, 2, 1];
+  const floorUnits = floor === null ? [] : building.units.filter((unit) => unit.floor === floor);
+  const typology = floor === null ? null : typologyForFloor(floor);
+
+  return (
+    <section className="visual-building" aria-label="Edificio tipo por plantas">
+      <span className="visual-kicker">EDIFICIO TIPO · PINCHA UNA PLANTA</span>
+      <div className="visual-tabs" role="tablist" aria-label="Vista del edificio tipo">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "tipo3d"}
+          className={effectiveView === "tipo3d" ? "active" : ""}
+          disabled={failedViews.includes("tipo3d")}
+          onClick={() => setView("tipo3d")}
+        >
+          Vista 3D
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "frontal"}
+          className={effectiveView === "frontal" ? "active" : ""}
+          disabled={failedViews.includes("frontal")}
+          onClick={() => setView("frontal")}
+        >
+          Vista frontal
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveView === "plantas"}
+          className={effectiveView === "plantas" ? "active" : ""}
+          onClick={() => setView("plantas")}
+        >
+          Plantas
+        </button>
+      </div>
+      {effectiveView !== "plantas" ? (
+        <BuildingImageView view={effectiveView} floor={floor} onSelectFloor={toggleFloor} onImageError={onImageError} />
+      ) : (
+        <div className="visual-floors">
+          {floorsTopDown.map((item) => {
+            const info = typologyForFloor(item);
+            const count = building.units.filter((unit) => unit.floor === item).length;
+            return (
+              <button
+                key={item}
+                type="button"
+                className={`visual-floor-layer floor-${item} ${floor === item ? "active" : ""}`}
+                aria-pressed={floor === item}
+                onClick={() => setFloor(floor === item ? null : item)}
+              >
+                <span>Planta {item}</span>
+                <strong>{info.name}</strong>
+                <small>
+                  {info.detail.split("·")[1]?.trim() ?? info.detail} · {count} apartamentos
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {floor !== null && typology && (
+        <div className="visual-floor-detail">
+          <figure className="visual-plan compact">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={typology.plans[0].src} alt={`Plano renderizado de la planta ${floor} (${typology.name})`} />
+            <figcaption>
+              Planta {floor} · {typology.name}. Plano oficial de la tipología.
+            </figcaption>
+          </figure>
+          <div className="visual-floor-units">
+            {floorUnits.map((unit) => (
+              <button key={unit.id} type="button" className="visual-unit-button" onClick={() => onSelectUnit(unit)}>
+                <span>Apartamento</span>
+                <strong>{unit.code.split("-")[1] ?? unit.code}</strong>
+                <small>Ver ficha y recorrido 360°</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

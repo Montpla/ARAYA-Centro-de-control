@@ -14403,3 +14403,186 @@ button.financial-detail-row:focus-visible {
   .onboarding-actions > div { display: grid; grid-template-columns: auto 1fr; }
   .onboarding-actions > div .button:only-child { grid-column: 1 / -1; }
 }
+
+/* Explorador visual de vivienda y edificio tipo (capa añadida sobre el plano
+   interactivo; clases con prefijo visual-, no sustituye ningún estilo actual). */
+.visual-explorer,
+.visual-building {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #faf8f3;
+}
+.visual-explorer-head { display: grid; gap: 2px; }
+.visual-kicker {
+  color: #a3462c;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.visual-explorer-head strong { color: var(--ink); font-size: .98rem; }
+.visual-explorer-head small { color: var(--muted); font-size: .8rem; }
+.visual-tabs,
+.visual-plan-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.visual-tabs button,
+.visual-plan-variants button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  padding: 6px 12px;
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.visual-tabs button.active,
+.visual-plan-variants button.active {
+  background: #242722;
+  border-color: #242722;
+  color: #fff;
+}
+.visual-plan { margin: 0; display: grid; gap: 8px; }
+.visual-plan img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.visual-plan figcaption { color: var(--muted); font-size: .78rem; }
+.visual-plan.compact img { max-height: 300px; object-fit: contain; }
+.visual-pano {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #181c22;
+}
+.visual-pano-canvas {
+  display: block;
+  width: 100%;
+  height: 320px;
+  touch-action: none;
+  cursor: grab;
+}
+.visual-pano-canvas:active { cursor: grabbing; }
+.visual-pano-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 18, 16, .72);
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
+.visual-pano-fallback { margin: 0; display: grid; gap: 8px; }
+.visual-pano-fallback img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+.visual-pano-fallback figcaption { color: var(--muted); font-size: .78rem; }
+.visual-floors { display: grid; gap: 6px; justify-items: center; }
+.visual-floor-layer {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  padding: 9px 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 0 rgba(41, 39, 35, .06);
+}
+.visual-floor-layer.floor-2 { width: 96%; }
+.visual-floor-layer.floor-1 { width: 92%; }
+.visual-floor-layer span {
+  color: #a3462c;
+  font-size: .66rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.visual-floor-layer strong { font-size: .92rem; }
+.visual-floor-layer small { color: var(--muted); font-size: .76rem; }
+.visual-floor-layer.active { border-color: #242722; background: #f1ecdf; }
+.visual-building-image { margin: 0; display: grid; gap: 8px; }
+.visual-building-frame { position: relative; }
+.visual-building-frame img { display: block; }
+.visual-building-image img {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.visual-building-image figcaption { color: var(--muted); font-size: .78rem; }
+.visual-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.visual-band-label {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 18, 16, .78);
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  opacity: 0;
+  transition: opacity .15s ease;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.visual-band:hover,
+.visual-band:focus-visible { background: rgba(163, 70, 44, .13); outline: 2px solid rgba(163, 70, 44, .45); outline-offset: -2px; }
+.visual-band:hover .visual-band-label,
+.visual-band:focus-visible .visual-band-label,
+.visual-band.active .visual-band-label { opacity: 1; }
+.visual-band.active { background: rgba(163, 70, 44, .16); outline: 2px solid #a3462c; outline-offset: -2px; }
+.visual-floor-detail { display: grid; gap: 10px; }
+.visual-floor-units { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.visual-unit-button {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.visual-unit-button span {
+  color: var(--muted);
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.visual-unit-button strong { font-size: 1rem; }
+.visual-unit-button small { color: var(--muted); font-size: .74rem; }
+@media (max-width: 620px) {
+  .visual-pano-canvas { height: 240px; }
+  .visual-floor-units { grid-template-columns: 1fr; }
+}
