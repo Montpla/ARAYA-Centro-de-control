@@ -2155,18 +2155,25 @@ button {
   color: #344036;
 }
 
+/* La ficha de apartamento del plano se abre como ventana grande, casi a
+   pantalla completa, para que el explorador visual (plano, 360° y recorrido
+   3D) se vea en grande; el velo alrededor es la sombra exterior. */
 .unit-inspector {
-  position: absolute;
-  z-index: 4;
-  top: 78px;
-  right: 28px;
-  width: min(420px, calc(100% - 56px));
+  position: fixed;
+  z-index: 96;
+  top: 1.5vh;
+  right: 1.5vw;
+  bottom: 1.5vh;
+  left: 1.5vw;
+  width: auto;
+  max-height: none;
+  overflow-y: auto;
   padding: 22px;
   border: 1px solid var(--progress-border, var(--line));
   border-top: 4px solid var(--progress-color, var(--line));
   border-radius: 16px;
   background: white;
-  box-shadow: 0 18px 48px rgba(28, 31, 27, 0.22);
+  box-shadow: 0 18px 48px rgba(28, 31, 27, 0.22), 0 0 0 100vmax rgba(24, 26, 24, 0.48);
 }
 
 .unit-inspector.is-blocked {
@@ -2174,10 +2181,13 @@ button {
   outline-offset: -1px;
 }
 
+/* Fijo respecto a la ventana para que siga visible aunque la ficha se
+   desplace por dentro. */
 .unit-inspector > .close-button {
-  position: absolute;
-  top: 13px;
-  right: 13px;
+  position: fixed;
+  z-index: 97;
+  top: calc(1.5vh + 13px);
+  right: calc(1.5vw + 13px);
 }
 
 .unit-inspector-grid {
@@ -2492,7 +2502,6 @@ button {
   font-size: clamp(6px, 0.72vw, 9px);
 }
 
-.plan-building-picker,
 .plan-urbanism-picker {
   position: absolute;
   z-index: 5;
@@ -2506,15 +2515,40 @@ button {
   box-shadow: 0 18px 48px rgba(28, 31, 27, 0.24);
 }
 
+/* El selector de edificio del plano se abre como ventana grande, casi a
+   pantalla completa, igual que la ficha de apartamento; el velo alrededor
+   es la sombra exterior. */
 .plan-building-picker {
+  position: fixed;
+  z-index: 96;
+  top: 1.5vh;
+  right: 1.5vw;
+  bottom: 1.5vh;
+  left: 1.5vw;
+  width: auto;
+  max-height: none;
+  overflow-y: auto;
+  padding: 22px;
+  border: 1px solid var(--line);
   border-top: 4px solid var(--progress-color, var(--line));
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 18px 48px rgba(28, 31, 27, 0.24), 0 0 0 100vmax rgba(24, 26, 24, 0.48);
 }
 
-.plan-building-picker > .close-button,
 .plan-urbanism-picker > .close-button {
   position: absolute;
   top: 13px;
   right: 13px;
+}
+
+/* Fijo respecto a la ventana para que siga visible aunque el selector se
+   desplace por dentro. */
+.plan-building-picker > .close-button {
+  position: fixed;
+  z-index: 97;
+  top: calc(1.5vh + 13px);
+  right: calc(1.5vw + 13px);
 }
 
 .plan-urbanism-picker > p {
@@ -8865,9 +8899,7 @@ button.financial-detail-row:focus-visible {
     min-width: 100%;
   }
 
-  .plan-building-picker,
-  .plan-urbanism-picker,
-  .unit-inspector {
+  .plan-urbanism-picker {
     position: fixed;
     z-index: 96;
     top: auto;
@@ -8879,6 +8911,30 @@ button.financial-detail-row:focus-visible {
     padding: 18px;
     overflow-y: auto;
     border-radius: 16px;
+  }
+
+  /* En móvil, el selector de edificio y la ficha de apartamento del plano
+     ocupan toda la pantalla. */
+  .plan-building-picker,
+  .unit-inspector {
+    position: fixed;
+    z-index: 96;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: none;
+    padding: 18px;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    border-radius: 0;
+  }
+
+  .plan-building-picker > .close-button,
+  .unit-inspector > .close-button {
+    top: calc(12px + env(safe-area-inset-top));
+    right: 12px;
   }
 
   .picker-summary,
@@ -14598,3 +14654,27 @@ button.financial-detail-row:focus-visible {
   .visual-tour3d iframe { height: 340px; }
   .visual-floor-units { grid-template-columns: 1fr; }
 }
+
+/* Dentro de las ventanas grandes del plano (selector de edificio y ficha de
+   apartamento), el bloque visual aprovecha el espacio: lienzo 360° e iframe
+   del recorrido más altos, y planos y fotos acotados en altura con
+   object-fit: contain para que no se deformen. La ficha de la vista
+   Apartamentos no usa estas clases de diálogo y queda como estaba. */
+.unit-inspector .visual-pano-canvas { height: min(60vh, 620px); }
+.unit-inspector .visual-tour3d iframe { height: min(66vh, 700px); }
+.unit-inspector .visual-plan img {
+  width: auto;
+  max-width: 100%;
+  max-height: 64vh;
+  object-fit: contain;
+  justify-self: center;
+}
+/* La imagen del edificio tipo se acota en ancho y se centra, sin tocar su
+   proporción: las bandas de planta van posicionadas sobre su marco y deben
+   seguir coincidiendo con el render. */
+.plan-building-picker .visual-building-image {
+  width: 100%;
+  max-width: 880px;
+  margin-inline: auto;
+}
+.plan-building-picker .visual-plan.compact img { max-height: 48vh; }
