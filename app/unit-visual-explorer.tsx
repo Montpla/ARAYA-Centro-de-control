@@ -5,8 +5,8 @@
 // muestra material gráfico del proyecto ARAYA (planos renderizados por
 // tipología y panoramas 360° por estancia publicados en la web oficial, y
 // los renders del edificio tipo, del residencial y las fotos por estancia
-// facilitados por el dueño), servido desde public/explorador/. Además, la
-// planta 2 ofrece un recorrido 3D completo de la vivienda: un modelo
+// facilitados por el dueño), servido desde public/explorador/. Además, las
+// plantas 1 y 2 ofrecen un recorrido 3D completo de la vivienda: un modelo
 // orientativo generado a partir del plano (no es material oficial del
 // proyecto) que el dueño facilitó ya montado como página autocontenida.
 // La tipología se deduce de la planta, igual que en la web oficial:
@@ -18,7 +18,8 @@ import type { Building, Unit } from "./demo-data";
 type Typology = {
   name: string;
   detail: string;
-  // Plano por defecto y variantes opcionales (Sunset publica dos).
+  // Plano por defecto y variantes opcionales (la Sunset, dúplex, publica
+  // dos: el de su planta 3 y el de su planta 4).
   plans: Array<{ id: string; label: string; src: string }>;
 };
 
@@ -37,11 +38,14 @@ const TYPOLOGIES: Record<number, Typology> = {
     plans: [{ id: "balcony-flex", label: "Plano Balcony Flex", src: "/explorador/plano-balcony-flex.webp" }],
   },
   3: {
+    // La Sunset es una vivienda dúplex: su planta principal está en la
+    // planta 3 y la terraza, en la planta 4. Publica un plano por nivel y
+    // el de la planta 3 es el que se muestra primero.
     name: "Sunset",
-    detail: "Planta 3 · 86 m² + 34 m² de terraza privada",
+    detail: "Dúplex en plantas 3 y 4 · 86 m² + 34 m² de terraza en la planta 4",
     plans: [
-      { id: "sunset-pa", label: "Variante A", src: "/explorador/plano-sunset-pa.png" },
-      { id: "sunset-pb", label: "Variante B", src: "/explorador/plano-sunset-pb.png" },
+      { id: "sunset-planta3", label: "Planta 3", src: "/explorador/plano-sunset-planta3.jpg" },
+      { id: "sunset-planta4", label: "Planta 4", src: "/explorador/plano-sunset-planta4.jpg" },
     ],
   },
 };
@@ -60,11 +64,13 @@ const ROOMS_360 = [
 
 type RoomId = (typeof ROOMS_360)[number]["id"];
 
-// Recorrido 3D completo de la vivienda: de momento solo existe el de la
-// planta 2 (tipología Balcony Flex), una página autocontenida con su
-// propio visor (Three.js) que se incrusta tal cual en un iframe. Es un
-// modelo orientativo generado a partir del plano, no material oficial.
+// Recorrido 3D completo de la vivienda: existen el de la planta 1
+// (tipología Garden) y el de la planta 2 (tipología Balcony Flex), cada
+// uno una página autocontenida con su propio visor (Three.js) que se
+// incrusta tal cual en un iframe. Son modelos orientativos generados a
+// partir del plano, no material oficial.
 const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
+  1: { src: "/explorador/recorrido-3d-planta1.html", label: "Recorrido 3D" },
   2: { src: "/explorador/recorrido-3d-planta2.html", label: "Recorrido 3D" },
 };
 
@@ -72,7 +78,8 @@ const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
 // normal, sin visor) con los renders facilitados por el dueño. Baño y
 // vestidor se ofrecen en todas las tipologías; el espacio exterior depende
 // de la planta, como en el propio proyecto: balcón en plantas 1 y 2
-// (Garden y Balcony Flex) y terraza solo en la planta 3 (Sunset). La sala
+// (Garden y Balcony Flex) y terraza solo en la Sunset (en su planta 4).
+// La sala
 // y la habitación secundaria también tienen foto, además de su 360°.
 type PhotoTab = {
   id: string;
