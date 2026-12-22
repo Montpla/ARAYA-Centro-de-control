@@ -6,7 +6,7 @@
 // tipología y panoramas 360° por estancia publicados en la web oficial, y
 // los renders del edificio tipo, del residencial y las fotos por estancia
 // facilitados por el dueño), servido desde public/explorador/. Además, las
-// plantas 1 y 2 ofrecen un recorrido 3D completo de la vivienda: un modelo
+// tres tipologías ofrecen un recorrido 3D completo de la vivienda: un modelo
 // orientativo generado a partir del plano (no es material oficial del
 // proyecto) que el dueño facilitó ya montado como página autocontenida.
 // La tipología se deduce de la planta, igual que en la web oficial:
@@ -65,13 +65,15 @@ const ROOMS_360 = [
 type RoomId = (typeof ROOMS_360)[number]["id"];
 
 // Recorrido 3D completo de la vivienda: existen el de la planta 1
-// (tipología Garden) y el de la planta 2 (tipología Balcony Flex), cada
-// uno una página autocontenida con su propio visor (Three.js) que se
-// incrusta tal cual en un iframe. Son modelos orientativos generados a
-// partir del plano, no material oficial.
+// (tipología Garden), el de la planta 2 (tipología Balcony Flex) y el
+// del dúplex Sunset (plantas 3 y 4, con un solo recorrido para los dos
+// niveles), cada uno una página autocontenida con su propio visor
+// (Three.js) que se incrusta tal cual en un iframe. Son modelos
+// orientativos generados a partir del plano, no material oficial.
 const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
   1: { src: "/explorador/recorrido-3d-planta1.html", label: "Recorrido 3D" },
   2: { src: "/explorador/recorrido-3d-planta2.html", label: "Recorrido 3D" },
+  3: { src: "/explorador/recorrido-3d-duplex.html", label: "Recorrido 3D" },
 };
 
 // Estancias sin panorama 360° publicado: se muestran como foto (imagen
