@@ -155,10 +155,12 @@ function photoTabsForFloor(floor: number): PhotoTab[] {
 // equirectangular en un quad con un shader y permite arrastrar para mirar
 // alrededor y usar la rueda para acercar/alejar. Usa un único contexto
 // WebGL por instancia, reutilizado entre panoramas (ver glRef más abajo).
-// Si WebGL no está disponible o la imagen supera el tamaño máximo de
-// textura del equipo, reduce la imagen con un canvas 2D antes de subirla
-// como textura; si ni así es posible, muestra la imagen plana como
-// alternativa.
+// Si WebGL no está disponible, reduce la imagen con un canvas 2D antes de
+// subirla como textura cuando supera el tamaño máximo de textura del
+// equipo o cuando sus dimensiones no son potencia de dos (en WebGL1 una
+// textura así, con el eje horizontal en REPEAT, queda incompleta y el
+// shader muestrea negro); si ni así es posible, muestra la imagen plana
+// como alternativa.
 // ---------------------------------------------------------------------------
 
 const VERT_SRC = `
@@ -195,6 +197,15 @@ void main() {
   gl_FragColor = texture2D(uTex, uv);
 }
 `;
+
+function esPotenciaDeDos(n: number) {
+  return n > 0 && (n & (n - 1)) === 0;
+}
+
+// Mayor potencia de dos que no supera n (para n >= 1).
+function mayorPotenciaDeDos(n: number) {
+  return n <= 1 ? 1 : 2 ** Math.floor(Math.log2(n));
+}
 
 function compileShader(gl: WebGLRenderingContext, type: number, source: string) {
   const shader = gl.createShader(type);
@@ -293,18 +304,33 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
     image.onload = () => {
       if (disposed) return;
       const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      let targetW = image.naturalWidth;
+      let targetH = image.naturalHeight;
+      if (targetW > maxSize || targetH > maxSize) {
+        const scale = Math.min(maxSize / targetW, maxSize / targetH);
+        targetW = Math.max(1, Math.floor(targetW * scale));
+        targetH = Math.max(1, Math.floor(targetH * scale));
+      }
+      // En WebGL1, una textura con WRAP_S en REPEAT (imprescindible para
+      // que el panorama cierre sin costura) solo es válida si ambos ejes
+      // son potencia de dos; si no, la textura queda incompleta y el
+      // shader pinta negro. Es el caso de los panoramas de cocina y
+      // habitaciones (2560×1280) frente al de la sala (8192×4096): por
+      // eso solo se veía la sala. Se baja cada eje a la mayor potencia
+      // de dos que no lo supera.
+      if (!esPotenciaDeDos(targetW)) targetW = mayorPotenciaDeDos(targetW);
+      if (!esPotenciaDeDos(targetH)) targetH = mayorPotenciaDeDos(targetH);
       let source: TexImageSource = image;
-      if (image.naturalWidth > maxSize || image.naturalHeight > maxSize) {
-        const scale = Math.min(maxSize / image.naturalWidth, maxSize / image.naturalHeight);
+      if (targetW !== image.naturalWidth || targetH !== image.naturalHeight) {
         const off = document.createElement("canvas");
-        off.width = Math.floor(image.naturalWidth * scale);
-        off.height = Math.floor(image.naturalHeight * scale);
+        off.width = targetW;
+        off.height = targetH;
         const ctx = off.getContext("2d");
         if (!ctx) {
           setFailed();
           return;
         }
-        ctx.drawImage(image, 0, 0, off.width, off.height);
+        ctx.drawImage(image, 0, 0, targetW, targetH);
         source = off;
       }
       gl.bindTexture(gl.TEXTURE_2D, texture);
