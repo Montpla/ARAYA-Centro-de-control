@@ -56,7 +56,7 @@ test("el reproceso programado cura cargas tecnicas sin crear bucles", () => {
   assert.match(reprocessor, /technicalRetryCandidate/);
   assert.match(reprocessor, /attempts >= 3/);
   assert.match(reprocessor, /oldEnough/);
-  // Segunda red: lo urgente lo pide el vigilante de Cloudflare cada 15 minutos.
+  // Segunda red: lo urgente lo pide el vigilante de Cloudflare cada hora.
   assert.match(workflow, /cron: "1 \*\/6 \* \* \*"/);
 });
 

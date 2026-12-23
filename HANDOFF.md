@@ -36,6 +36,11 @@ filas (límite: 5 M). Guía completa: `docs/plan-gratuito-cloudflare.md`.
   se vacía en esa pasada.
 - **Cambia para la oficina:** un archivo tarda unos minutos en aparecer en el
   panel, no segundos.
+- **Vigilante cada hora** (antes, 15 min) y aligerado: `lib/vigilante-rapido.ts`
+  comprueba con una sola orden a D1 si hay algo pendiente; sólo entonces corre
+  el repaso completo. Un archivo cuyo aviso a GitHub falle, o un reintento de
+  lectura, espera hasta una hora. `detalle=uso-cloudflare` enseña la CPU de
+  cada pasada.
 - **`OPENAI_API_KEY`** es opcional en los secretos de GitHub: sin ella, los
   documentos sin lector fijo no se leen con IA (y no se gasta).
 - **No cancelar Workers Paid** hasta medir unos días en producción con

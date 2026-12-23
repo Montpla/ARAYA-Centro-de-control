@@ -78,10 +78,10 @@ test("el mismo barrido no se vuelve a pedir antes de su cadencia", () => {
   assert.deepEqual(dueSweeps(pendientes, { subidas: hace(5), verificaciones: hace(200) }, AHORA).map((sweep) => sweep.id), ["verificaciones"]);
 });
 
-test("el Worker ejecuta el vigilante cada 15 minutos sólo en producción", async () => {
+test("el Worker ejecuta el vigilante cada hora sólo en producción", async () => {
   const leer = (ruta) => readFile(new URL(`../${ruta}`, import.meta.url), "utf8");
   const produccion = JSON.parse(await leer("wrangler.deploy.jsonc"));
-  assert.deepEqual(produccion.triggers, { crons: ["*/15 * * * *"] });
+  assert.deepEqual(produccion.triggers, { crons: ["17 * * * *"] });
   // El entorno de pruebas no debe pedir barridos sobre producción.
   assert.doesNotMatch(await leer("wrangler.staging.jsonc"), /"triggers"|"crons"/);
   const worker = await leer("worker/index.ts");

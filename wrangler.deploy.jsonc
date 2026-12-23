@@ -28,7 +28,7 @@
     }
   ],
   "triggers": {
-    "crons": ["*/15 * * * *"]
+    "crons": ["17 * * * *"]
   },
   "services": [
     { "binding": "SELF", "service": "araya-centro-control" }

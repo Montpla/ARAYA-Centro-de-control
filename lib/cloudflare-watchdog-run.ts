@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { automationRuns } from "../db/schema";
 import { procesadoEnGithub } from "./procesado-github";
-import { dueSweeps, pendingSweeps, type WatchdogFile, type WatchdogSweep } from "./cloudflare-watchdog";
+import { dueSweeps, pendingSweeps, WATCHDOG_LARGE_PDF_BYTES, type WatchdogFile, type WatchdogSweep } from "./cloudflare-watchdog";
+import { pasadaSinTrabajo, RESUMEN_SIN_TRABAJO } from "./vigilante-rapido";
 
 // Ejecución del vigilante de cargas dentro del Worker (ver
 // lib/cloudflare-watchdog.ts): consulta D1, pide a GitHub los barridos que
@@ -11,7 +12,7 @@ import { dueSweeps, pendingSweeps, type WatchdogFile, type WatchdogSweep } from 
 
 const REPO = "Montpla/ARAYA-Centro-de-control";
 // Una sola fila, que se actualiza en cada pasada: el centro de automatización
-// enseña las 20 últimas ejecuciones y 96 pasadas diarias taparían las demás.
+// enseña las 20 últimas ejecuciones y 24 pasadas diarias taparían las demás.
 export const WATCHDOG_RUN_KEY = "vigilante-cloudflare:latido";
 const HISTORY_LIMIT = 12;
 
@@ -38,6 +39,11 @@ async function dispatchSweep(sweep: WatchdogSweep, token: string, fetcher: typeo
 /** Una pasada del vigilante. Nunca lanza: un fallo queda en el registro. */
 export async function runCloudflareWatchdog(options: { token?: string; fetcher?: typeof fetch; now?: Date } = {}) {
   const now = options.now ?? new Date();
+  // Lo habitual: nada pendiente. Una orden a D1 lo comprueba y lo apunta, sin
+  // el repaso completo (lib/vigilante-rapido.ts).
+  if (await pasadaSinTrabajo((env as unknown as { DB?: Parameters<typeof pasadaSinTrabajo>[0] }).DB, { clave: WATCHDOG_RUN_KEY, ahora: now, pdfGrandeBytes: WATCHDOG_LARGE_PDF_BYTES })) {
+    return { status: "passed" as const, summary: RESUMEN_SIN_TRABAJO, sweeps: [], results: [] };
+  }
   const token = options.token ?? process.env.GITHUB_ACTIONS_TOKEN ?? "";
   const fetcher = options.fetcher ?? fetch;
   let summary = "";
@@ -95,7 +101,7 @@ export async function runCloudflareWatchdog(options: { token?: string; fetcher?:
     }
     due = dueSweeps(sweeps, lastDispatch, now.getTime());
     if (!sweeps.length) {
-      summary = "Sin trabajo pendiente.";
+      summary = RESUMEN_SIN_TRABAJO;
     } else if (!due.length) {
       summary = `Trabajo pendiente ya pedido hace poco: ${sweeps.map((sweep) => sweep.reason).join("; ")}.`;
     } else if (!token) {

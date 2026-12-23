@@ -4,7 +4,7 @@ name: Leer archivos pendientes
 # Worker de producción corriendo aquí: el plan gratuito de Cloudflare no da
 # tiempo de cálculo para leer un Excel o un PDF. Lo lanza el Worker en cuanto
 # alguien sube un archivo (lib/procesado-github.ts) y, si algo quedó
-# pendiente, el vigilante cada 15 minutos. El cron es la segunda red.
+# pendiente, el vigilante cada hora. El cron es la segunda red.
 
 on:
   workflow_dispatch: {}
