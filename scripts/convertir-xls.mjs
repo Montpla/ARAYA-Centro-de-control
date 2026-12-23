@@ -17,7 +17,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 const FILE_ID = String(process.env.FILE_ID ?? "").trim();
 const MAX_POR_EJECUCION = 5;

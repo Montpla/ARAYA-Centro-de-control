@@ -13,7 +13,8 @@
 
 import { appendFileSync } from "node:fs";
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const SOLO_COMPROBAR = process.env.SOLO_COMPROBAR === "1";
 const ESPERA_MAXIMA_MS = 25 * 60 * 1000;
 let FILE_ID = String(process.env.FILE_ID ?? "").trim();

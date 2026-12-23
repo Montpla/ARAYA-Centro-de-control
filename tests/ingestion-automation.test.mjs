@@ -27,7 +27,8 @@ test("MPP y DWG tienen conversión programada, idempotente y enlazada al origina
     read("scripts/convertir-dwg.mjs"),
     read(".github/workflows/convertir-dwg.yml"),
   ]);
-  assert.match(mppWorkflow, /cron: "\*\/15 \* \* \* \*"/);
+  // Se lanza al subir y, si falla, lo pide el vigilante cada 15 minutos.
+  assert.match(mppWorkflow, /cron: "21 \*\/6 \* \* \*"/);
   assert.match(mppWorkflow, /cache-dependency-path: scripts\/mpxj-pom\.xml/);
   assert.match(mppWorkflow, /maven-dependency-plugin:3\.11\.0:build-classpath/);
   assert.match(mppWorkflow, /después de 3 intentos/);

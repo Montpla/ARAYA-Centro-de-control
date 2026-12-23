@@ -8,7 +8,8 @@
 // relación de obra ejecutada no se modeló porque sus cifras no llegaron, así
 // que su bloque descubierto es lo único que la representa y debe quedarse).
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 
 const email = process.env.DEPLOY_VERIFY_EMAIL;
