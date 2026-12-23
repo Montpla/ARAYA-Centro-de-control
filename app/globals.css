@@ -14594,39 +14594,31 @@ button.financial-detail-row:focus-visible {
   background: #fff;
 }
 .visual-building-image figcaption { color: var(--muted); font-size: .78rem; }
-.visual-band {
+.visual-unit-marker {
   position: absolute;
-  left: 0;
-  right: 0;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  cursor: pointer;
-  padding: 0;
-}
-.visual-band-label {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
+  transform: translate(-50%, -50%);
+  z-index: 2;
   padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, .85);
   border-radius: 999px;
-  background: rgba(16, 18, 16, .78);
+  background: rgba(16, 18, 16, .8);
+  box-shadow: 0 1px 5px rgba(16, 18, 16, .45);
   color: #fff;
-  font-size: .72rem;
+  font-size: .74rem;
   font-weight: 700;
   letter-spacing: .04em;
-  opacity: 0;
-  transition: opacity .15s ease;
-  pointer-events: none;
+  line-height: 1.25;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
 }
-.visual-band:hover,
-.visual-band:focus-visible { background: rgba(163, 70, 44, .13); outline: 2px solid rgba(163, 70, 44, .45); outline-offset: -2px; }
-.visual-band:hover .visual-band-label,
-.visual-band:focus-visible .visual-band-label,
-.visual-band.active .visual-band-label { opacity: 1; }
-.visual-band.active { background: rgba(163, 70, 44, .16); outline: 2px solid #a3462c; outline-offset: -2px; }
+.visual-unit-marker:hover,
+.visual-unit-marker:focus-visible {
+  background: #a3462c;
+  transform: translate(-50%, -50%) scale(1.12);
+  outline: 2px solid rgba(255, 255, 255, .9);
+  outline-offset: 1px;
+}
 .visual-floor-detail { display: grid; gap: 10px; }
 .visual-floor-units { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .visual-unit-button {
@@ -14670,8 +14662,8 @@ button.financial-detail-row:focus-visible {
   justify-self: center;
 }
 /* La imagen del edificio tipo se acota en ancho y se centra, sin tocar su
-   proporción: las bandas de planta van posicionadas sobre su marco y deben
-   seguir coincidiendo con el render. */
+   proporción: las marcas de apartamento van posicionadas sobre su marco y
+   deben seguir coincidiendo con el render. */
 .plan-building-picker .visual-building-image {
   width: 100%;
   max-width: 880px;
