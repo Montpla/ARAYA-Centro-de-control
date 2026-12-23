@@ -128,5 +128,5 @@ test("la subida pide la verificación sólo en la carga nueva, no en reintentos 
   const route = await readFile("app/api/files/route.ts", "utf8");
   assert.match(route, /if \(!resumedRow && !backgroundProcessing && !reprocessRequested && uploadNeedsVerification\(/);
   const workflow = await readFile(".github/workflows/verificar-carga.yml", "utf8");
-  assert.match(workflow, /node scripts\/verificar-carga\.mjs/);
+  assert.match(workflow, /npx tsx scripts\/verificar-carga\.mjs/);
 });

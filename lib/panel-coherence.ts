@@ -31,6 +31,9 @@ export type CoherenceInput = {
     curveActualAtCutoff?: number | null;
     curvePlanAtCutoff?: number | null;
     curveCutoffLabel?: string | null;
+    // El último ejecutado es una estimación con la cubicación (decisión del
+    // dueño del 04/12/2026) hasta que llegue el Excel de la curva del mes.
+    curveActualProvisional?: boolean | null;
     curveSeries?: Array<{
       month?: unknown;
       actual?: number | null;
@@ -55,7 +58,10 @@ export function evaluatePanelCoherence(input: CoherenceInput): CoherenceCheck[] 
 
   const publishedActual = asNumber(liveValues["projectSnapshot.overallProgress"]);
   const curveActual = asNumber(planning.curveActualAtCutoff);
-  if (publishedActual !== null && curveActual !== null && Math.abs(publishedActual - curveActual) > TOLERANCE_POINTS) {
+  // Con el mes provisional es lo esperado que no coincidan: el publicado es el
+  // último oficial. Lo que falta es un documento, y se avisa más abajo.
+  const provisional = planning.curveActualProvisional === true;
+  if (!provisional && publishedActual !== null && curveActual !== null && Math.abs(publishedActual - curveActual) > TOLERANCE_POINTS) {
     checks.push({
       id: "curva_vs_resumen",
       severity: "anomalia",
@@ -88,7 +94,13 @@ export function evaluatePanelCoherence(input: CoherenceInput): CoherenceCheck[] 
     ? String(input.cutoff).slice(0, 7)
     : mesDeEtiquetaCurva(input.cutoff, input.cutoff);
   const curveMonth = mesDeEtiquetaCurva(planning.curveCutoffLabel, input.cutoff);
-  if (cutoffMonth && curveMonth && curveMonth < cutoffMonth) {
+  if (provisional && curveMonth) {
+    checks.push({
+      id: "curva_atrasada",
+      severity: "aviso",
+      detail: `El ejecutado de la Curva S es provisional y el corte vigente es ${curveMonth}: falta subir el Excel de la curva reprogramada de ese mes, que fija el ejecutado.`,
+    });
+  } else if (cutoffMonth && curveMonth && curveMonth < cutoffMonth) {
     checks.push({
       id: "curva_atrasada",
       severity: "aviso",
