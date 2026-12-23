@@ -2,7 +2,7 @@ import { esConversionPesada, tipoEnColaDurable } from "./cola-durable.ts";
 import { uploadNeedsVerification } from "./upload-verification.ts";
 
 // Vigilante de cargas que corre en Cloudflare (tarea programada del Worker,
-// cada 15 minutos; ver worker/index.ts y lib/cloudflare-watchdog-run.ts).
+// cada hora; ver worker/index.ts y lib/cloudflare-watchdog-run.ts).
 //
 // Los barridos de seguridad (reintentar subidas a medias, convertir .mpp y
 // .xls, comprimir PDF grandes, verificar cargas) viven en GitHub Actions y se
@@ -56,7 +56,7 @@ const UPLOAD_GRACE_MS = 90 * 1000;
 const EXTRACTION_LEASE_MS = 5 * 60 * 1000;
 export const WATCHDOG_LARGE_PDF_BYTES = 15 * 1024 * 1024;
 // Un archivo que sigue atascado pasado este plazo ya no se arregla
-// insistiendo cada cuarto de hora: queda para los cron de GitHub y su aviso.
+// insistiendo cada hora: queda para los cron de GitHub y su aviso.
 const MAX_AGE_MS = 48 * 60 * 60 * 1000;
 // La verificación se lanza sola al subir; se le da margen antes de reclamarla.
 const VERIFICATION_GRACE_MS = 30 * 60 * 1000;
@@ -133,7 +133,7 @@ export function pendingSweeps(
 // Cada cuánto se puede volver a pedir el mismo barrido mientras su trabajo
 // siga pendiente (las mismas cadencias que sus cron de GitHub). Sin este
 // freno, un archivo que no llega a resolverse pediría su barrido —y, en el
-// caso de las verificaciones, su aviso al móvil— cada cuarto de hora.
+// caso de las verificaciones, su aviso al móvil— en cada pasada.
 const MIN_INTERVAL_MS: Record<WatchdogSweep["id"], number> = {
   subidas: 14 * 60 * 1000,
   mpp: 14 * 60 * 1000,

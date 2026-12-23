@@ -154,3 +154,15 @@ if (horas) {
     console.log(`${String(fila.dimensions.datetimeHour).slice(0, 13)}h · ${miles(fila.sum.requests)} invocaciones · CPU P50 ${ms(fila.quantiles.cpuTimeP50)} · P99 ${ms(fila.quantiles.cpuTimeP99)}`);
   }
 }
+
+// Cada pasada de la tarea programada, una a una: el límite del plan gratuito
+// es por invocación, así que la media de varios días no basta.
+const pasadas = await consultar("Tarea programada", `workersInvocationsAdaptive(limit: 200, filter: { datetime_geq: "${new Date(Date.now() - 12 * 3600_000).toISOString()}", scriptName: "${SCRIPT}", eventType: "cron" }, orderBy: [datetimeMinute_ASC]) {
+  sum { requests }
+  quantiles { cpuTimeP50 }
+  dimensions { datetimeMinute }
+}`);
+if (pasadas) {
+  console.log("\n--- Tarea programada, pasada a pasada (últimas 12 h; límite gratuito 10 ms) ---");
+  console.log((pasadas.workersInvocationsAdaptive ?? []).map((fila) => `${String(fila.dimensions.datetimeMinute).slice(11, 16)}=${ms(fila.quantiles.cpuTimeP50)}`).join(" · ") || "sin datos");
+}

@@ -23,7 +23,7 @@ export function nothingExtractedMessage(
 ) {
   const base = `Archivo registrado en ${areaLabel} y disponible para descarga`;
   if (extension === "mpp") {
-    return `${base}. La conversión automática a XML de Project queda programada y, normalmente, completa el cronograma, los edificios y la fecha prevista en un máximo de 15 minutos. El derivado quedará enlazado a este original.`;
+    return `${base}. La conversión automática a XML de Project queda programada y, normalmente, completa el cronograma, los edificios y la fecha prevista en unos 15 minutos. El derivado quedará enlazado a este original.`;
   }
   if (DEFERRED_CONVERSION_EXTENSIONS.has(extension)) {
     return `${base}. La vista automática del .${extension} queda programada y se enlazará a este original cuando termine. En un DWG, la conversión genera una imagen navegable para móvil/tableta y lectura visual, normalmente en menos de una hora.`;

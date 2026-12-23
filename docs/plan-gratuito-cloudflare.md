@@ -14,7 +14,7 @@ filas leídas (13,5 M).
 | Respuestas sin cambios | 18–46 ms | Una consulta a D1 y «304» (`lib/panel-cache.ts`) |
 | Página principal | 74 ms por visita | Copia guardada en R2 por persona y despliegue |
 | Lectura de archivos | Segundos dentro del Worker | GitHub Actions (`procesar-cola.yml`), gratis en un repositorio público |
-| Tarea cada 15 min | Vigilante, barrido, cola y limpieza | Sólo el vigilante; el resto en `procesar-cola.yml` |
+| Tarea programada | Cada 15 min: vigilante, barrido, cola y limpieza | Cada hora: sólo el vigilante, con una única consulta si no hay nada pendiente (`lib/vigilante-rapido.ts`); el resto en `procesar-cola.yml` |
 
 **Contadores de versión.** La migración `0037` crea `panel_versions` y unos
 disparadores que suben el contador de cada ámbito con cualquier escritura que

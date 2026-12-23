@@ -28,7 +28,7 @@ export function procesadoLocal() {
 
 /**
  * Pide a GitHub que vacíe la cola. Si falla, el trabajo sigue en D1 y lo
- * reclama el vigilante en su siguiente pasada (cada 15 minutos).
+ * reclama el vigilante en su siguiente pasada (cada hora).
  */
 export async function avisarProcesadoEnGithub(fileId = ""): Promise<boolean> {
   const token = String(entorno().GITHUB_ACTIONS_TOKEN ?? process.env.GITHUB_ACTIONS_TOKEN ?? "");
