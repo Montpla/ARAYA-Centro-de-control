@@ -48,3 +48,6 @@ next-env.d.ts
 
 # diagnóstico temporal del arreglo automático de cargas
 /.verificacion/
+
+wrangler.local-github.json
+worker-local.log
