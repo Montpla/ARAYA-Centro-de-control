@@ -218,6 +218,48 @@
       "when": 1787408620302,
       "tag": "0030_eminent_stature",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797187400254,
+      "tag": "0031_cola_durable_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797188116103,
+      "tag": "0032_auto_publish_expediente",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797187400255,
+      "tag": "0033_perfiles_detectados",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797187400256,
+      "tag": "0034_corte_explicito",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797187400257,
+      "tag": "0035_subida_directa_r2",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797588097928,
+      "tag": "0036_indices_cloudflare_free",
+      "breakpoints": true
     }
   ]
 }

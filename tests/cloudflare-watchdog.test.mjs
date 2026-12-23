@@ -97,3 +97,28 @@ test("el Worker ejecuta el vigilante cada 15 minutos sólo en producción", asyn
     assert.match(contenido, new RegExp(`\\n\\s+${entrada}:`), workflow);
   }
 });
+
+test("Fase 5: con la cola durable encendida para un tipo, el vigilante no pide su barrido de subidas", () => {
+  const atascado = archivo({ processingStage: "recibido", createdAt: haceMin(40), verified: false });
+  const idsCon = (env, files = [atascado]) => pendingSweeps(files, AHORA, env).map((sweep) => sweep.id);
+  // Interruptor apagado (estado de producción hoy): como hasta ahora.
+  assert.deepEqual(idsCon({ COLA_DURABLE: "0", COLA_DURABLE_TIPOS: "" }), ["subidas"]);
+  assert.deepEqual(idsCon({}), ["subidas"]);
+  // Encendida sólo para csv: el .xlsx atascado sigue necesitando el barrido.
+  assert.deepEqual(idsCon({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "csv" }), ["subidas"]);
+  // Encendida para xlsx (o para todos): el rescate es del outbox y del
+  // barrido de atascados del cron; pedir también GitHub competiría con el
+  // consumidor por el mismo expediente.
+  assert.deepEqual(idsCon({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "xlsx" }), []);
+  assert.deepEqual(idsCon({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "" }), []);
+  // Las conversiones pesadas no las toca la cola: su barrido se sigue
+  // pidiendo aunque el interruptor esté encendido para todo.
+  const mppAtascado = archivo({
+    id: "m", originalName: "Plan.mpp", extension: "mpp",
+    processingStage: "recibido", createdAt: haceMin(40), verified: false,
+  });
+  assert.ok(idsCon({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "" }, [mppAtascado]).includes("subidas"));
+  // Y los demás barridos (verificaciones) no dependen de la cola.
+  const sinVerificar = archivo({ verified: false, updatedAt: haceMin(45) });
+  assert.deepEqual(idsCon({ COLA_DURABLE: "1", COLA_DURABLE_TIPOS: "" }, [sinVerificar]), ["verificaciones"]);
+});

@@ -9,8 +9,8 @@
 // imprime importes: el endpoint sólo devuelve claves, motivos y porcentajes.
 
 import { appendFile, writeFile } from "node:fs/promises";
-import { buildings as baselineBuildings } from "../app/demo-data.ts";
-import { materializeLiveRoot } from "../lib/live-data.ts";
+import { listarTodosLosArchivos } from "./listar-archivos.mjs";
+import { materializeSpatialLiveData } from "../lib/spatial-live-data.ts";
 import { evaluatePanelCoherence } from "../lib/panel-coherence.ts";
 
 const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
@@ -46,7 +46,7 @@ if (!session) {
 const Cookie = `araya_session=${session[1]}`;
 
 if (!/^[0-9a-f-]{36}$/i.test(FILE_ID)) {
-  const { files = [] } = await (await fetch(`${PRODUCTION_URL}/api/files?limit=200`, { headers: { Cookie } })).json();
+  const files = await listarTodosLosArchivos({ baseUrl: PRODUCTION_URL, cookie: Cookie });
   const texto = FILE_ID.toLowerCase();
   const encontrados = files.filter((file) => !file.deletedAt && !file.supersededAt &&
     String(file.originalName ?? "").toLowerCase().includes(texto));
@@ -90,7 +90,7 @@ async function coherenciaDelPanel() {
       cutoff: controlRoom.cutoff ?? "",
       planning: controlRoom.planning ?? {},
       liveValues: live.values ?? {},
-      buildings: materializeLiveRoot("buildings", baselineBuildings, live.values ?? {}),
+      buildings: materializeSpatialLiveData(live.values ?? {}).buildings,
     });
   } catch (error) {
     console.log(`(No se pudo comprobar la coherencia del panel: ${error instanceof Error ? error.message : error})`);

@@ -303,9 +303,8 @@ export const monthlyPlan = planCurveMonths.map((month, indice) => ({
   actual: indice < planCurveActualsToDate.length ? planCurveActualsToDate[indice] : null,
   // Plan reprogramado (monthlyPlan.<n>.reprogrammed): campo opcional que sólo
   // traen los meses desde la reprogramación, publicado por el Informe
-  // Ejecutivo. No va en la línea base: un campo null en todas las filas
-  // haría que el contrato exigiera null para siempre (ver
-  // OPTIONAL_OBJECT_FIELDS en lib/live-data-contract.ts).
+  // Ejecutivo. Está declarado opcional y anulable en el registro
+  // (lib/live-data-schema.ts), así que no hace falta en la línea base.
 }) as { month: string; planned: number; actual: number | null; reprogrammed?: number | null;
   reprogrammedBuildingsProgress?: number; reprogrammedUrbanismProgress?: number; originalDocumentProgress?: number;
   // Total ponderado de la cubicación del mes y marca de ejecutado estimado
@@ -423,7 +422,7 @@ export const timeline: TimelineEvent[] = [
     time: "14:39",
     type: "hito",
     title: "Cronograma MPP guardado",
-    detail: "El archivo registra 22,37% de avance del cronograma (corte 30/07) y proyecta el final para el 07/06/2027.",
+    detail: "El archivo registra 22,37% de avance del cronograma (corte 30/07) y proyectaba entonces el final para el 07/06/2027; la previsión vigente es la del evento «Fin previsto del proyecto».",
     building: "Proyecto",
     author: "Microsoft Project",
   },

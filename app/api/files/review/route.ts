@@ -35,6 +35,7 @@ import {
   normalizeLiveDataUpdates,
   publishLiveDataUpdates,
 } from "../../../../lib/publish-live-data";
+import { normalizeCutoffValue, normalizeDeclaredCutoff } from "../../../../lib/ingestion";
 
 export const runtime = "edge";
 
@@ -320,6 +321,7 @@ export async function GET(request: Request) {
       areaLabel: areaLabels[file.area as keyof typeof areaLabels] ?? file.area,
       documentType: file.documentType,
       detectedPeriod: file.detectedPeriod,
+      cutoffSource: file.cutoffSource,
       extractionMode: file.extractionMode,
       extractionConfidence: file.extractionConfidence,
       extractionSummary: file.extractionSummary,
@@ -597,6 +599,8 @@ export async function POST(request: Request) {
     previousByKey: Map<string, string>;
     discrepancyCount: number;
     extractionSummary: string;
+    cutoff: string;
+    cutoffSource: string;
   } = null;
   if (action === "prepare") {
     const requestedArea = String(payload.area ?? file.area);
@@ -609,6 +613,25 @@ export async function POST(request: Request) {
       nextArea = file.area;
       nextDocumentType = file.documentType;
     }
+    // El corte que declara la persona en revisión se normaliza a ISO igual
+    // que en la carga («30/06/2026» contaba como sin corte en el ranking); si
+    // no es una fecha real se rechaza con el motivo a la vista, no se guarda
+    // tal cual ni se sustituye por hoy.
+    const declaredInReview = payload.cutoff === undefined
+      ? null
+      : normalizeDeclaredCutoff(String(payload.cutoff));
+    if (declaredInReview?.invalid) {
+      return Response.json({
+        error: `El corte declarado «${String(payload.cutoff).trim().slice(0, 40)}» no es una fecha válida ` +
+          "(usa dd/mm/aaaa, dd-mm-aaaa, aaaa-mm-dd o mes y año).",
+      }, { status: 400 });
+    }
+    const reviewCutoff = declaredInReview
+      ? declaredInReview.cutoff
+      : normalizeCutoffValue(file.detectedPeriod) || normalizeCutoffValue(file.declaredCutoff);
+    const reviewCutoffSource = declaredInReview
+      ? (declaredInReview.cutoff ? "declarado" : "sin_corte")
+      : file.cutoffSource;
     let normalized: ReturnType<typeof normalizeLiveDataUpdates> = [];
     if (Array.isArray(payload.updates) && payload.updates.length) {
       try {
@@ -616,13 +639,13 @@ export async function POST(request: Request) {
           updates: payload.updates.map((update) => ({
             ...update,
             area: nextArea,
-            cutoff: update.cutoff ?? payload.cutoff ?? file.detectedPeriod ?? file.declaredCutoff,
+            cutoff: normalizeCutoffValue(String(update.cutoff ?? "")) || reviewCutoff,
             sourceCurrency: update.sourceCurrency ?? (file.sourceCurrency === "USD" ? "USD" : "DOP"),
             sourceFileId: file.id,
             sourceName: file.originalName,
           })),
           area: nextArea,
-          cutoff: String(payload.cutoff ?? file.detectedPeriod ?? file.declaredCutoff),
+          cutoff: reviewCutoff,
           sourceFileId: file.id,
           sourceName: file.originalName,
         });
@@ -667,6 +690,8 @@ export async function POST(request: Request) {
       previousByKey,
       discrepancyCount,
       extractionSummary,
+      cutoff: reviewCutoff,
+      cutoffSource: reviewCutoffSource,
     };
   }
 
@@ -778,15 +803,18 @@ export async function POST(request: Request) {
         fileId: file.id,
         processingAction,
         claimedAt,
-        fileSetSql: `area = ?, declared_cutoff = ?, detected_period = ?, document_type = ?,
+        // auto_publish = 0: un expediente tocado por una persona no lo
+        // publica el barrido de la cola; espera decisión humana.
+        fileSetSql: `area = ?, declared_cutoff = ?, detected_period = ?, cutoff_source = ?, document_type = ?,
           extraction_summary = ?, extraction_confidence = ?, discrepancy_count = ?,
           proposal_generation = ?, review_status = 'listo_revision', status = 'pendiente_revision',
           processing_stage = 'contraste', processing_progress = 75, processing_summary = ?,
-          requires_review = 1, updated_at = ?`,
+          requires_review = 1, auto_publish = 0, updated_at = ?`,
         fileSetValues: [
           preparePlan.nextArea,
-          String(payload.cutoff ?? file.declaredCutoff).slice(0, 40),
-          String(payload.cutoff ?? file.detectedPeriod).slice(0, 40),
+          payload.cutoff === undefined ? file.declaredCutoff : preparePlan.cutoff,
+          preparePlan.cutoff,
+          preparePlan.cutoffSource,
           preparePlan.nextDocumentType,
           preparePlan.extractionSummary,
           preparePlan.normalized.length ? 1 : file.extractionConfidence,
@@ -848,6 +876,8 @@ export async function POST(request: Request) {
         valueType: proposal.valueType,
       }));
       let publicationRevision: number | null = null;
+      let publicadas: string[] = [];
+      let rechazadas: Array<{ clave: string; codigo: string; motivo: string }> = [];
       let review: typeof fileReviews.$inferSelect | undefined;
       if (normalized.length) {
         const currentLiveData = await readEffectiveLiveData(true);
@@ -869,7 +899,7 @@ export async function POST(request: Request) {
           normalized,
           actor: auth.user,
           area: file.area,
-          cutoff: file.detectedPeriod || file.declaredCutoff,
+          cutoff: normalizeCutoffValue(file.detectedPeriod) || normalizeCutoffValue(file.declaredCutoff),
           sourceFileId: file.id,
           sourceName: file.originalName,
           message: note || `${normalized.length} cambios aprobados desde la bandeja de validación.`,
@@ -888,7 +918,12 @@ export async function POST(request: Request) {
             proposalCount: proposals.length,
           },
         });
+        // Publicación por grupos: puede ser parcial o no publicar nada (sin
+        // evento, con el cierre de revisión ya hecho y los motivos en las
+        // notas de las propuestas descartadas).
         publicationRevision = event.id;
+        publicadas = event.publicadas;
+        rechazadas = event.rechazadas;
         committedState = true;
         committedPublicationRevision = publicationRevision;
         committedProposalCount = proposals.length;
@@ -941,9 +976,15 @@ export async function POST(request: Request) {
       return Response.json({
         review,
         publicationRevision,
-        message: proposals.length
-          ? `${proposals.length} cambios aprobados y publicados en la revisión ${publicationRevision}.`
-          : "Documento aprobado y catalogado sin alterar indicadores.",
+        publicadas,
+        rechazadas,
+        message: !proposals.length
+          ? "Documento aprobado y catalogado sin alterar indicadores."
+          : !publicadas.length
+            ? `Ningún cambio se publicó; ${rechazadas.length} propuesta(s) descartada(s) con diagnóstico: ${rechazadas.map((r) => `${r.clave}: ${r.motivo}`).join(" · ")}`
+            : rechazadas.length
+              ? `${publicadas.length} de ${proposals.length} cambios aprobados y publicados en la revisión ${publicationRevision}; ${rechazadas.length} descartada(s) con diagnóstico.`
+              : `${proposals.length} cambios aprobados y publicados en la revisión ${publicationRevision}.`,
       }, { status: 201 });
     }
 
@@ -956,7 +997,7 @@ export async function POST(request: Request) {
       processingAction,
       claimedAt,
       fileSetSql: `status = ?, processing_stage = ?, processing_progress = ?, processing_summary = ?,
-        requires_review = ?, review_status = ?, reviewed_by_email = ?, reviewed_by_name = ?,
+        requires_review = ?, auto_publish = ?, review_status = ?, reviewed_by_email = ?, reviewed_by_name = ?,
         reviewed_at = ?, review_note = ?, updated_at = ?`,
       fileSetValues: [
         reopened ? "pendiente_revision" : rejected ? "rechazado" : "observado",
@@ -964,6 +1005,9 @@ export async function POST(request: Request) {
         reopened ? (file.discrepancyCount ? 75 : 35) : rejected ? 100 : 80,
         reopened ? "Revisión reabierta para nueva extracción o contraste." : note,
         reopened || !rejected ? 1 : 0,
+        // observe/reopen: auto_publish = 0, el barrido no lo publica tras
+        // tocarlo una persona. reject conserva el valor que ya tenía.
+        rejected ? (file.autoPublish ? 1 : 0) : 0,
         nextReviewStatus,
         auth.user.email,
         auth.user.displayName,

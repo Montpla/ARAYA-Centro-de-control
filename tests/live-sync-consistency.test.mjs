@@ -390,3 +390,102 @@ test("la tarjeta \"Mayor avance\" de urbanismo sale del mismo array que la tarje
     "la tarjeta debe pintar el nombre y el progreso de la disciplina calculada, no valores sueltos",
   );
 });
+
+// La cinta decía «Centro de Control sincronizado» siempre que hubiera
+// conexión, también durante la primera sincronización y después de un
+// fallo al aplicar una revisión: el panel enseñaba la revisión anterior
+// (o la base) como si fuera la vigente. El estado «error» distingue «hay
+// conexión pero no se pudo aplicar» de «sin conexión», y la cinta, la
+// cabecera y la barra lateral ramifican por liveSync.status.
+test("la cinta de sincronización ramifica por estado y existe el estado error", async () => {
+  const [dashboard, styles, freshness] = await Promise.all([
+    readFile("app/dashboard-client.tsx", "utf8"),
+    readFile("app/globals.css", "utf8"),
+    readFile("lib/data-freshness.ts", "utf8"),
+  ]);
+
+  assert.match(
+    dashboard,
+    /status: "syncing" \| "connected" \| "error" \| "offline";/,
+    "LiveSyncState debe distinguir el error de aplicación de la falta de conexión",
+  );
+
+  // La cinta pinta el texto calculado por syncRibbonText (lib/data-freshness),
+  // que ramifica por estado y muestra la antigüedad del último dato por su
+  // corte: el refresco de 5 s no se presenta como datos nuevos ni como
+  // «tiempo real».
+  const ribbonStart = dashboard.indexOf("live-data-ribbon ${online ? liveSync.status");
+  assert.ok(ribbonStart >= 0, "no se encontró la cinta de datos vivos");
+  const ribbon = dashboard.slice(ribbonStart, ribbonStart + 1_200);
+  assert.match(ribbon, /ribbonText\.headline/);
+  assert.match(ribbon, /ribbonText\.detail/);
+  assert.match(dashboard, /syncRibbonText\(\{/);
+  assert.doesNotMatch(dashboard, /Tiempo real ·/);
+  for (const headline of [
+    "Centro de Control sincronizado",
+    "Sincronizando datos…",
+    "Sin sincronizar · datos vivos no conectados",
+    "Modo sin conexión · solo lectura",
+  ]) {
+    assert.match(freshness, new RegExp(headline.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  assert.match(freshness, /no implica datos nuevos/);
+  assert.match(freshness, /último dato/);
+
+  // Cabecera con rama de error y antigüedad; barra lateral calculada, sin
+  // afirmar «datos vivos conectados» en error o sin conexión.
+  assert.match(
+    dashboard,
+    /liveSync\.status === "error"\s*\n\s*\? `Sin sincronizar · v\$\{liveSync\.revision \|\| "base"\} · reintentando cada 5 s/,
+    "la cabecera debe mostrar el estado de error, no «Reconectando datos…»",
+  );
+  assert.match(dashboard, /sidebarSyncLabel\(\{/);
+  assert.doesNotMatch(dashboard, /\? "Datos vivos conectados" :/);
+  assert.match(freshness, /Sin conexión · datos vivos no conectados/);
+
+  // El ámbar de error acompaña al de sin conexión en cabecera y cinta.
+  assert.match(styles, /\.live-sync\.error,/);
+  assert.match(styles, /\.live-data-ribbon\.error,/);
+  assert.match(styles, /\.live-data-ribbon\.error \.live-dot,/);
+});
+
+test("refreshLiveData confirma los ETag después de aplicar y su fallo es error, no offline", async () => {
+  const dashboard = await readFile("app/dashboard-client.tsx", "utf8");
+  const start = dashboard.indexOf("const refreshLiveData = async () => {");
+  const end = dashboard.indexOf("const refreshAll = () => {", start);
+  assert.ok(start >= 0 && end > start, "no se pudo extraer refreshLiveData");
+  const refreshLiveData = dashboard.slice(start, end);
+
+  const applyIndex = refreshLiveData.indexOf("applyLiveValuesToTargets(");
+  assert.ok(applyIndex >= 0, "refreshLiveData debe aplicar con applyLiveValuesToTargets");
+  for (const commit of ["commitEtagLive();", "commitEtagDashboard();"]) {
+    const commitIndex = refreshLiveData.indexOf(commit);
+    assert.ok(
+      commitIndex > applyIndex,
+      `${commit} debe aparecer después de applyLiveValuesToTargets: confirmar antes daría por vista una revisión no aplicada`,
+    );
+  }
+  // La caché de payloads tampoco puede adelantarse a la aplicación: un
+  // 304 contra una caché envenenada diría «conectado» sin haber aplicado.
+  assert.ok(
+    refreshLiveData.indexOf("cachedLive = liveData;") > applyIndex,
+    "cachedLive debe asignarse después de aplicar, no al recibir",
+  );
+  assert.ok(
+    refreshLiveData.indexOf("cachedDashboard = dashboardData;") > applyIndex,
+    "cachedDashboard debe asignarse después de aplicar, no al recibir",
+  );
+
+  // El catch pone «error» conservando revisión y último evento; «offline»
+  // es sólo para cuando no hay conexión.
+  assert.match(
+    refreshLiveData,
+    /setLiveSync\(\(current\) => \(\{ \.\.\.current, status: "error" \}\)\)/,
+    "el fallo al aplicar debe poner status «error» conservando la revisión anterior",
+  );
+  assert.doesNotMatch(
+    refreshLiveData,
+    /status: "offline"/,
+    "refreshLiveData no debe disfrazar un fallo de aplicación de falta de conexión",
+  );
+});

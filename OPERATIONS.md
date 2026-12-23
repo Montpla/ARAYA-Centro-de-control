@@ -1,5 +1,10 @@
 # Centro de Control ARAYA · Guía operativa
 
+> Para la pila de fases 0-5 del 13/12/2026 (cola durable, subida directa
+> a R2, limpieza de automatización, orden de fusión, encendido y
+> reversión), la guía es `docs/operacion.md`. Esta guía sigue siendo la
+> del uso diario del panel.
+
 ## Funcionamiento diario
 
 1. Cargar el archivo desde `Centro de datos`, la cámara o el agente.

@@ -48,14 +48,31 @@ export function prepareNarrativeUpdate(update: LiveDataUpdate): LiveDataUpdate {
   };
 }
 
+// ¿Es el Informe Ejecutivo? Por el tipo fuerte detectado en su contenido
+// (Fase 3) o, sin huella, por el nombre de siempre. El alcance narrativo
+// sigue al documento, no a cómo se haya renombrado el archivo.
+function esInformeEjecutivo(sourceName: string, profileIds?: readonly string[] | null) {
+  if (profileIds?.length) return profileIds.includes("informe-ejecutivo");
+  return /informe[ _-]*ejecutivo.*\.pptx$/i.test(sourceName);
+}
+
 /** Un resumen ejecutivo mensual no sustituye la serie de reportes semanales. */
-export function complementaryNarrativeUpdateAllowed(key: string, sourceName: string, deterministicKeys: string[]) {
-  return !(/^safetyWeeklySeries(?:\.|$)/.test(key) && /informe[ _-]*ejecutivo.*\.pptx$/i.test(sourceName) && deterministicKeys.includes("safetyMetrics"));
+export function complementaryNarrativeUpdateAllowed(
+  key: string,
+  sourceName: string,
+  deterministicKeys: string[],
+  profileIds?: readonly string[] | null,
+) {
+  return !(/^safetyWeeklySeries(?:\.|$)/.test(key) && esInformeEjecutivo(sourceName, profileIds) && deterministicKeys.includes("safetyMetrics"));
 }
 
 /** Los totales mensuales se conservan aparte de la fotografía semanal vigente. */
-export function executiveSafetySummary(updates: LiveDataUpdate[], sourceName: string) {
-  if (!/informe[ _-]*ejecutivo.*\.pptx$/i.test(sourceName)) return null;
+export function executiveSafetySummary(
+  updates: LiveDataUpdate[],
+  sourceName: string,
+  profileIds?: readonly string[] | null,
+) {
+  if (!esInformeEjecutivo(sourceName, profileIds)) return null;
   const update = updates.find((item) => item.key === "safetyMetrics");
   return update && Array.isArray(update.value) ? { metrics: update.value, cutoff: update.cutoff ?? "" } : null;
 }
@@ -66,7 +83,16 @@ export function executiveSafetySummary(updates: LiveDataUpdate[], sourceName: st
  * semana 23–28/11 lo movió al 28/11 y el resumen comparó el ejecutado de
  * octubre con el plan de noviembre (desvío −22,4 pp en vez de −7,74).
  */
-export function projectCutoffSourceAllowed(key: string, area: string | null | undefined, sourceName: string | null | undefined) {
+export function projectCutoffSourceAllowed(
+  key: string,
+  area: string | null | undefined,
+  sourceName: string | null | undefined,
+  profileIds?: readonly string[] | null,
+) {
   if (key !== "projectSnapshot.declaredCutoff") return true;
-  return String(area ?? "") !== "seguridad" && !/seguridad/i.test(String(sourceName ?? ""));
+  if (String(area ?? "") === "seguridad") return false;
+  // Por contenido: un reporte semanal de Seguridad renombrado tampoco fija
+  // el corte. Sin huella, el nombre de siempre.
+  if (profileIds?.length) return !profileIds.includes("seguridad-semanal");
+  return !/seguridad/i.test(String(sourceName ?? ""));
 }

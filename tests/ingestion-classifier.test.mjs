@@ -15,6 +15,7 @@ const source = await readFile("lib/ingestion.ts", "utf8");
 // de base64 ilegible en vez de decir qué faltaba.
 const sustitutos = {
   "./gantt-html": "const readGanttHtml = () => null;",
+  "./document-fingerprint.ts": "const mergeDetectedProfiles = (...listas) => listas.flatMap((lista) => lista ?? []);",
   "./urbanism-disciplines": "const urbanismDisciplineInText = () => null; const urbanismDisciplineLabel = (id) => id; const findUrbanismDisciplineIndex = () => -1;",
   "./live-data": "const isLiveDataKey = () => true;",
   "./ooxml-tables": [
@@ -364,4 +365,94 @@ test("un mes sin año es el último con ese nombre que no queda en el futuro", (
   assert.equal(ingestion.detectPeriod("Flujo ENERO CORTE 30-10-2026.xml", "", "", noviembre2026), "2026-10-30");
   // Palabras que contienen un mes no cuentan.
   assert.equal(ingestion.detectPeriod("Octavio mayorga marzano.pdf", "", "", noviembre2026), "");
+});
+
+test("el corte declarado se normaliza a ISO en todos los formatos del formulario", () => {
+  // El placeholder del formulario es «30/06/2026» y ese valor se guardaba tal
+  // cual: el ranking sólo entiende ISO, así que contaba como sin corte.
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "30/06/2026"), "2026-06-30");
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "30-06-2026"), "2026-06-30");
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "2026-06-30"), "2026-06-30");
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "junio 2026"), "2026-06");
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "30 de junio de 2026"), "2026-06-30");
+  assert.equal(ingestion.detectPeriod("Informe.pdf", "30/06/26"), "2026-06-30");
+  assert.deepEqual(ingestion.normalizeDeclaredCutoff("30/06/2026"), { cutoff: "2026-06-30", invalid: false });
+  assert.deepEqual(ingestion.normalizeDeclaredCutoff(""), { cutoff: "", invalid: false });
+});
+
+test("un corte declarado inválido deja motivo visible y no se usa tal cual", () => {
+  const analisis = ingestion.analyzeDocument({
+    fileName: "Informe octubre 2026.pdf",
+    description: "",
+    extension: "pdf",
+    declaredCutoff: "31/02/2026",
+    area: "obra",
+    classificationConfidence: 0.9,
+  });
+  // No es una fecha real: manda el nombre y el motivo queda a la vista.
+  assert.equal(analisis.detectedPeriod, "2026-10");
+  assert.equal(analisis.cutoffSource, "nombre");
+  assert.match(analisis.cutoffReason, /no es una fecha válida/);
+  assert.ok(analisis.reviewReasons.some((reason) => /no es una fecha válida/.test(reason)));
+  assert.deepEqual(ingestion.normalizeDeclaredCutoff("ayer"), { cutoff: "", invalid: true });
+});
+
+test("precedencia del corte: declarado > contenido > nombre > descripción > sin_corte", () => {
+  const base = {
+    fileName: "Informe noviembre 2026.pdf",
+    description: "Corte al 30/09/2026",
+    provisionalCutoff: "2026-11",
+  };
+  assert.deepEqual(
+    ingestion.resolveDocumentCutoff({ ...base, declaredCutoff: "30/06/2026", contentCutoffs: ["2026-10-31"] }),
+    { cutoff: "2026-06-30", source: "declarado", declaredInvalid: false, reason: "" },
+  );
+  // El contenido (portada de octubre) manda sobre el nombre (noviembre): el
+  // expediente y el evento dicen octubre, no el mes del nombre ni hoy.
+  const contenido = ingestion.resolveDocumentCutoff({
+    ...base,
+    contentCutoffs: ["2026-10-31", "2026-10-31", "2026-11-28"],
+  });
+  assert.equal(contenido.cutoff, "2026-10-31", "moda del contenido, no el mayor suelto");
+  assert.equal(contenido.source, "contenido");
+  // Empate de moda: gana el mayor (series donde cada fila trae su fecha).
+  assert.equal(
+    ingestion.resolveDocumentCutoff({ ...base, contentCutoffs: ["2026-09-30", "2026-10-31"] }).cutoff,
+    "2026-10-31",
+  );
+  // Sin contenido que difiera del provisional, manda el nombre sobre la descripción.
+  const nombre = ingestion.resolveDocumentCutoff({ ...base, contentCutoffs: ["2026-11"] });
+  assert.deepEqual([nombre.cutoff, nombre.source], ["2026-11", "nombre"]);
+  const descripcion = ingestion.resolveDocumentCutoff({
+    fileName: "Informe.pdf",
+    description: "Corte al 30/09/2026",
+  });
+  assert.deepEqual([descripcion.cutoff, descripcion.source], ["2026-09-30", "descripcion"]);
+});
+
+test("sin fecha en ningún sitio el corte es vacío con motivo, nunca hoy", () => {
+  const analisis = ingestion.analyzeDocument({
+    fileName: "Informe de obra.pdf",
+    description: "",
+    extension: "pdf",
+    declaredCutoff: "",
+    area: "obra",
+    classificationConfidence: 0.9,
+  });
+  assert.equal(analisis.detectedPeriod, "");
+  assert.equal(analisis.cutoffSource, "sin_corte");
+  assert.match(analisis.cutoffReason, /No se ha identificado un periodo o fecha de corte/);
+});
+
+test("el corte de fila de un CSV en formato español entra en ISO", async () => {
+  const bytes = new TextEncoder().encode(
+    "clave;valor;area;corte;moneda\nprojectSnapshot.overallProgress;18,23;obra;30/06/2026;DOP",
+  ).buffer;
+  const result = await ingestion.extractStructuredUpdates(bytes, "csv", {
+    area: "obra",
+    cutoff: "",
+    sourceCurrency: "DOP",
+    sourceName: "avance.csv",
+  });
+  assert.equal(result.updates[0].cutoff, "2026-06-30");
 });

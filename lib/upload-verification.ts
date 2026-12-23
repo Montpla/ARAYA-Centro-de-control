@@ -1,4 +1,5 @@
 import { physicalProgressRank } from "./source-precedence.ts";
+import { parseDetectedProfiles, strongProfileIds } from "./document-fingerprint.ts";
 
 // Comprobación de una carga recién procesada: ¿entró bien en el Centro de
 // Control o hay algo que revisar? La lanza GitHub Actions
@@ -36,6 +37,9 @@ export type VerificationInput = {
     // Resumen de la lectura: dice, por ejemplo, si no se propuso nada porque
     // todo ya estaba publicado.
     extractionSummary?: string;
+    // Huella de contenido guardada (Fase 3): la prioridad de este archivo
+    // se decide por su tipo detectado, no por su nombre.
+    detectedProfilesJson?: string;
   };
   run: { status: string; proposedCount: number; publishedCount: number; error: string } | null;
   // Mensajes de las entradas "datos_descartados" de file_activity, con el
@@ -126,7 +130,7 @@ export function evaluateUploadVerification(input: VerificationInput): Verificati
   }
 
   const suspicious = input.discardMessages.flatMap(parseDiscardMessage)
-    .filter((item) => !BENIGN_DISCARD_REASONS.includes(item.reason));
+    .filter((item) => !BENIGN_DISCARD_REASONS.some((reason) => item.reason.startsWith(reason)));
   for (const item of suspicious) {
     checks.push({
       id: "descarte_sospechoso",
@@ -167,13 +171,15 @@ export function evaluateUploadVerification(input: VerificationInput): Verificati
     // equivocada), es una corrección esperada, no un fallo de lectura.
     // Generalizado con las reglas de prioridad: cualquier fuente de más
     // prioridad que corrige a otra de menos.
+    const perfilesArchivo = strongProfileIds(parseDetectedProfiles(file.detectedProfilesJson));
     const authorityCorrection = item.beforeSource !== undefined &&
-      physicalProgressRank(file.originalName, item.key) > physicalProgressRank(item.beforeSource, item.key);
+      physicalProgressRank(file.originalName, item.key, perfilesArchivo.length ? perfilesArchivo : undefined) >
+        physicalProgressRank(item.beforeSource, item.key);
     checks.push({
       id: "retroceso",
       severity: drop > REGRESSION_ANOMALY_POINTS && !authorityCorrection ? "anomalia" : "aviso",
       detail: authorityCorrection
-        ? `${item.key} baja de ${round(item.before)}% (${item.beforeSource}) a ${round(item.after)}%: ${isCubicacion(file.originalName) ? "la cubicación" : "una fuente con más prioridad"} corrige un valor de otra fuente.`
+        ? `${item.key} baja de ${round(item.before)}% (${item.beforeSource}) a ${round(item.after)}%: ${isCubicacion(file.originalName) || perfilesArchivo.includes("cubicacion") ? "la cubicación" : "una fuente con más prioridad"} corrige un valor de otra fuente.`
         : `${item.key} baja de ${round(item.before)}% a ${round(item.after)}%. Puede ser una corrección legítima o una lectura equivocada.`,
     });
   }

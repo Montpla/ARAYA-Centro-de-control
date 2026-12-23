@@ -17,7 +17,18 @@ const executableSource = source
   .replace(
     /import \{ fileActivity \} from "\.\.\/db\/schema";/,
     'const fileActivity = "fileActivity";',
+  )
+  .replace(
+    /import \{ registrarError \} from "\.\/registro-errores";/,
+    'const registrarError = globalThis.__registrarError;',
   );
+const registroSource = await readFile("lib/registro-errores.ts", "utf8");
+const registroTranspiled = ts.transpileModule(registroSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+globalThis.__registrarError = (await import(
+  `data:text/javascript;base64,${Buffer.from(registroTranspiled).toString("base64")}`
+)).registrarError;
 const transpiled = ts.transpileModule(executableSource, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -38,6 +49,7 @@ after(() => {
   globalThis.fetch = originalFetch;
   process.env.GITHUB_ACTIONS_TOKEN = originalToken;
   delete globalThis.__mockDb;
+  delete globalThis.__registrarError;
 });
 
 test("sin token configurado no llama a la API de GitHub", () => {

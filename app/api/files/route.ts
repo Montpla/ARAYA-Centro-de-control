@@ -40,7 +40,13 @@ import {
   safeFileName,
   uploadAreas,
 } from "../../../lib/file-routing";
-import { analyzeDocument, archiveDocumentsForAI, extractStructuredUpdates } from "../../../lib/ingestion";
+import {
+  analyzeDocument,
+  archiveDocumentsForAI,
+  extractStructuredUpdates,
+  normalizeCutoffValue,
+  resolveDocumentCutoff,
+} from "../../../lib/ingestion";
 import { CURRENT_INGESTION_VERSION } from "../../../lib/ingestion-version";
 import {
   buildDynamicSectionBlock,
@@ -56,7 +62,6 @@ import {
   resolveNormalizedUpdateConfidences,
 } from "../../../lib/ingestion-change-set";
 import {
-  canAutomaticallyPublishExtraction,
   extractDocumentWithAI,
   INGESTION_ESCALATION_MODEL,
   INGESTION_PRIMARY_MODEL,
@@ -67,7 +72,6 @@ import {
   financeProtectedAreaValues,
   financeProtectedDocumentTypeValues,
   isCommercialLiveKey,
-  isCutoffOlder,
   isFinancialLiveKey,
   materializeLiveRoot,
   namingToken,
@@ -86,17 +90,23 @@ import { scheduleNotificationDispatch } from "../../../lib/notification-dispatch
 import { emitMissingNotifications } from "../../../lib/notifications";
 import {
   D1JsonDatabase,
-  selectLivePointCutoffs,
   selectLivePointSources,
   selectLivePointValues,
   upsertDocumentProposalRows,
 } from "../../../lib/d1-json-bulk";
-import { assertLiveDataContracts, getContractRootsSnapshot, selectContractSafeUpdates, validateLiveDataContract } from "../../../lib/live-data-contract";
+import { getContractRootsSnapshot } from "../../../lib/live-data-contract";
 import { normalizeLiveDataUpdates, publishLiveDataUpdates } from "../../../lib/publish-live-data";
 import { publicationKeyConflict } from "../../../lib/live-data-publication-recovery";
 import { readEffectiveLiveData } from "../../../lib/effective-live-data";
 import { ACCUMULATING_SERIES_KEYS } from "../../../lib/accumulating-series";
-import { documentProfileAllowsKey, documentProfileFor } from "../../../lib/document-profiles";
+import {
+  documentProfilesAllowKey,
+  mergeDetectedProfiles,
+  parseDetectedProfiles,
+  resolveDocumentProfiles,
+  serializeDetectedProfiles,
+  strongProfileIds,
+} from "../../../lib/document-fingerprint";
 import type { PdfTextItem } from "../../../lib/safety-weekly-report";
 import { readWithFixedPdfReader } from "../../../lib/fixed-pdf-readers";
 import { mergeExecutiveReport, readExecutiveReportFixed } from "../../../lib/fixed-office-readers";
@@ -110,7 +120,12 @@ import { triggerUploadVerification } from "../../../lib/upload-verification-trig
 import { uploadNeedsVerification } from "../../../lib/upload-verification";
 import { blockedByHigherPrioritySource, physicalProgressSourceLabel } from "../../../lib/source-precedence";
 import { triggerDeferredUploadRetry } from "../../../lib/deferred-upload-retry-trigger";
+import { registrarError } from "../../../lib/registro-errores";
 import { readUploadAgentToken, resolveUploadAgentToken } from "../../../lib/upload-agent-auth";
+import { esConversionPesada, tipoEnColaDurable } from "../../../lib/cola-durable";
+import { encolarProcesado } from "../../../lib/cola-durable-run";
+import { appUsers } from "../../../db/schema";
+import { publicUser } from "../../../lib/access-control";
 import {
   proposalPointerWasCommitted,
   stagedGenerationMayBeDeleted,
@@ -192,7 +207,7 @@ function scheduleBackgroundUploadProcessing(input: {
         nextRetryAt: "",
         lastProcessingError: "",
         updatedAt: attemptAt,
-      }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+      }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_marcar_intento", motivo: error }));
       try {
         const headers = new Headers({ [BACKGROUND_PROCESSING_HEADER]: "1" });
         for (const name of ["cookie", "authorization"]) {
@@ -235,7 +250,7 @@ function scheduleBackgroundUploadProcessing(input: {
             nextRetryAt: "",
             lastProcessingError: terminal ? (payload.error || "Rechazo no recuperable; no se reintenta.").slice(0, 300) : "",
             updatedAt: new Date().toISOString(),
-          }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+          }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_cerrar_intento", motivo: error }));
           return;
         }
         lastError = payload.error || (observed ? "El intento terminó observado." : `Respuesta ${response.status}.`);
@@ -249,7 +264,7 @@ function scheduleBackgroundUploadProcessing(input: {
           lastProcessingError: lastError.slice(0, 300),
           processingSummary: `Reintento automático ${attempt + 1} de ${BACKGROUND_PROCESSING_ATTEMPTS} programado.`,
           updatedAt: new Date().toISOString(),
-        }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_programar_reintento", motivo: error }));
         await wait(attempt === 1 ? 500 : 1_500);
       }
     }
@@ -267,7 +282,7 @@ function scheduleBackgroundUploadProcessing(input: {
       lastProcessingError: lastError.slice(0, 300),
       processingSummary: "El original está protegido. Los intentos automáticos terminaron y el equipo validador ha recibido el diagnóstico.",
       updatedAt: new Date().toISOString(),
-    }).where(eq(uploadedFiles.id, input.fileId)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, input.fileId)).catch((error) => registrarError({ fileId: input.fileId, etapa: "fondo_cerrar_reintentos", motivo: error }));
     await notifyUploaderOfProcessingResult({
       fileId: input.fileId,
       uploaderEmail: input.uploaderEmail,
@@ -304,7 +319,7 @@ async function notifyUploaderOfProcessingResult(input: {
       : "El original está protegido y no debes volver a subirlo. El equipo validador tiene disponible el diagnóstico.",
     view: "fuentes",
     payload: { fileId: input.fileId, outcome: input.outcome },
-  }]).catch(() => undefined);
+  }]).catch((error) => registrarError({ fileId: input.fileId, etapa: "aviso_resultado_procesamiento", motivo: error }));
   scheduleNotificationDispatch();
 }
 const canonicalMimeByExtension: Record<string, string> = {
@@ -482,33 +497,6 @@ function isSafeAutomaticStructuredUpdate(update: ReturnType<typeof normalizeLive
   }
 }
 
-function automaticContractIsSafe(
-  updates: ReturnType<typeof normalizeLiveDataUpdates>,
-  currentValues: Awaited<ReturnType<typeof readEffectiveLiveData>>["values"],
-) {
-  try {
-    assertLiveDataContracts(updates, currentValues);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Un solo campo huérfano dentro de un lote (p. ej. una propuesta con una clave
-// que el modelo no reconoce) no debe arrastrar al resto: se valida cada
-// actualización por separado, así las que sí encajan en el contrato se
-// publican solas y solo la que falla se queda pendiente de revisión.
-function individualUpdateContractIsSafe(
-  update: ReturnType<typeof normalizeLiveDataUpdates>[number],
-  currentValues: Awaited<ReturnType<typeof readEffectiveLiveData>>["values"],
-) {
-  try {
-    return validateLiveDataContract(update.key, update.valueJson, currentValues).valid;
-  } catch {
-    return false;
-  }
-}
-
 function parseProcessingReceipt(value: string) {
   if (!value) return null;
   try {
@@ -560,6 +548,8 @@ function publicFileRow(
     projectId: row.projectId,
     documentType: row.documentType,
     detectedPeriod: row.detectedPeriod,
+    detectedProfiles: parseDetectedProfiles(row.detectedProfilesJson),
+    cutoffSource: row.cutoffSource,
     extractionMode: row.extractionMode,
     extractionConfidence: row.extractionConfidence,
     extractionSummary: statusOnly ? "" : row.extractionSummary,
@@ -969,7 +959,39 @@ export async function POST(request: Request) {
   // hacer a mano, ni se salta ninguna comprobación.
   const agentToken = readUploadAgentToken(request);
   let user: FileRegistryUser;
-  if (agentToken) {
+  // Fase 2: el consumidor de la cola durable procesa por fileId leyendo el
+  // original de R2. Su identidad es la persona que subió el expediente,
+  // acreditada con el secreto COLA_INTERNA_TOKEN del Worker (sin secreto
+  // configurado, esta rama no existe). No concede permisos nuevos: resuelve
+  // al mismo usuario y el recorrido es el de siempre.
+  const tokenCola = String((env as unknown as Record<string, unknown>).COLA_INTERNA_TOKEN ?? "");
+  const colaInterna = Boolean(tokenCola) &&
+    request.headers.get("x-araya-cola-interna") === tokenCola;
+  let colaFileId = "";
+  if (colaInterna) {
+    let formCola: FormData;
+    try {
+      formCola = await request.clone().formData();
+    } catch {
+      return Response.json({ error: "La solicitud de la cola no es válida." }, { status: 400 });
+    }
+    colaFileId = String(formCola.get("colaFileId") ?? "").trim().slice(0, 160);
+    const dbCola = getDb();
+    const [expediente] = colaFileId
+      ? await dbCola.select().from(uploadedFiles)
+          .where(and(eq(uploadedFiles.id, colaFileId), eq(uploadedFiles.deletedAt, "")))
+          .limit(1)
+      : [undefined];
+    const [dueno] = expediente
+      ? await dbCola.select().from(appUsers)
+          .where(eq(appUsers.email, expediente.uploaderEmail.trim().toLowerCase()))
+          .limit(1)
+      : [undefined];
+    if (!expediente || !dueno || !dueno.active || dueno.deletedAt) {
+      return Response.json({ error: "Expediente o responsable no válido para la cola." }, { status: 403 });
+    }
+    user = publicUser(dueno);
+  } else if (agentToken) {
     const agent = await resolveUploadAgentToken(agentToken);
     if (!agent) {
       return Response.json(
@@ -1024,6 +1046,8 @@ export async function POST(request: Request) {
   // Una carga normal publica por defecto. `false` sólo existe para pruebas o
   // mantenimiento explícito; así una cámara, un token de obra o un formulario
   // mínimo no dejan el expediente a medias por omitir este campo técnico.
+  // El valor se persiste en el expediente (auto_publish): la cola durable lo
+  // lee de ahí y nunca publica un contraste en revisión manual deliberada.
   const automaticPublicationRequested = formData.get("autoPublish") !== "false";
   // Un reproceso es una repetición pedida a propósito: vuelve a pasar por la
   // ingesta actual un expediente que ya se archivó (y quizá ya se publicó), para
@@ -1034,7 +1058,7 @@ export async function POST(request: Request) {
   const reprocessRequested = formData.get("reprocess") === "true";
   const backgroundProcessing = request.headers.get(BACKGROUND_PROCESSING_HEADER) === "1";
   const reprocessFileId = String(formData.get("reprocessFileId") ?? "").trim().slice(0, 160);
-  if (reprocessFileId && (!reprocessRequested || user.role !== "admin")) {
+  if (reprocessFileId && (!reprocessRequested || (user.role !== "admin" && !(colaInterna && reprocessFileId === colaFileId)))) {
     return Response.json({
       error: "Sólo un administrador puede dirigir un reproceso al expediente exacto.",
     }, { status: 403 });
@@ -1189,6 +1213,9 @@ export async function POST(request: Request) {
         processingStage: "extraccion_en_curso",
         processingProgress: Math.max(45, duplicate.processingProgress),
         processingSummary: "Reprocesamiento idempotente del expediente ya archivado.",
+        // El reproceso manda: se persiste lo que pide esta petición (la
+        // cola envía el valor ya guardado, así que no se pisa a sí misma).
+        autoPublish: automaticPublicationRequested,
         updatedAt: leaseAt,
       })
       .where(and(
@@ -1231,7 +1258,24 @@ export async function POST(request: Request) {
   ].join("/");
   const mimeType = candidate.type || "application/octet-stream";
   const bucket = getFileBucket();
-  const effectiveCutoff = analysis.detectedPeriod || declaredCutoff || new Date().toISOString().slice(0, 10);
+  // Corte explícito (Fase 3): provisional declarado > nombre > descripción,
+  // ya normalizado a ISO por analyzeDocument, y SIN sustituirlo por el día de
+  // carga. Antes, sin fecha en ningún sitio, effectiveCutoff era hoy: el dato
+  // de octubre subido en diciembre se publicaba con corte de diciembre y
+  // ganaba el ranking a datos posteriores reales; y un declarado «30/06/2026»
+  // ni siquiera contaba como fecha. Tras la extracción se resuelve el corte
+  // definitivo con el contenido (declarado > contenido > nombre >
+  // descripción) y effectiveCutoff pasa a ser ese: los lectores reciben el
+  // provisional como defaults.cutoff y el evento se publica con el definitivo.
+  // Sin fecha en ningún sitio queda "" (sin_corte) y el expediente va a
+  // revisión con su motivo, no a publicación automática con fecha inventada.
+  // Impacto en el ranking: las publicaciones nuevas sin corte ya no ganan por
+  // fecha de carga; las históricas con corte de carga o en formato español
+  // conservan su orden hasta que se reprocesen.
+  const provisionalCutoff = analysis.detectedPeriod;
+  let effectiveCutoff = provisionalCutoff;
+  let effectiveCutoffSource = analysis.cutoffSource;
+  let effectiveCutoffReason = analysis.cutoffReason;
   try {
     if (!resumedRow) {
     await bucket.put(storageKey, bytes, {
@@ -1283,11 +1327,13 @@ export async function POST(request: Request) {
           ? `${analysis.summary} Original archivado; ${deferProcessingRequested ? "procesamiento en segundo plano preparado" : "interpretación en curso"}.`
           : "Original recibido. Requiere asignación de área antes de normalizar sus datos.",
         requiresReview: true,
+        autoPublish: automaticPublicationRequested,
         projectId: "araya",
         // A row exists before the potentially slow Office/PDF/image analysis
         // completes. Keep that provisional record fail-closed at every reader.
         documentType: PROVISIONAL_DOCUMENT_TYPE,
         detectedPeriod: analysis.detectedPeriod,
+        cutoffSource: analysis.cutoffSource,
         extractionMode: analysis.extractionMode,
         extractionConfidence: analysis.confidence,
         extractionSummary: analysis.summary,
@@ -1331,7 +1377,7 @@ export async function POST(request: Request) {
     } else {
       // Only the losing upload owns this key (the generated id is embedded in
       // it), and the authoritative id lookup proved that no row references it.
-      if (!exactRow && !resumedRow) await bucket.delete(storageKey).catch(() => undefined);
+      if (!exactRow && !resumedRow) await bucket.delete(storageKey).catch((error) => registrarError({ fileId: id, etapa: "borrar_objeto_huerfano", motivo: error }));
       if (concurrentDuplicate) {
         if (fileRequiresFinanceAccess(concurrentDuplicate) && !user.financeAccess) {
           return Response.json({
@@ -1363,7 +1409,7 @@ export async function POST(request: Request) {
       : `Original archivado en ${areaLabels[classification.area]}; la interpretación de datos continúa sobre el expediente durable.`,
     actorEmail: user.email,
     actorName: user.displayName,
-  }).catch(() => undefined);
+  }).catch((error) => registrarError({ fileId: id, etapa: "actividad_archivo_recibido", motivo: error }));
   scheduleNotificationDispatch();
   // Cada carga nueva queda comprobada sola en cuanto termina de procesarse
   // (ver triggerUploadVerification): el flujo de GitHub espera a que acabe y
@@ -1395,7 +1441,7 @@ export async function POST(request: Request) {
       processingProgress: 20,
       processingSummary: "Libro de Excel antiguo (.xls): se convierte automáticamente a .xlsx antes de leerlo. No hay que volver a subirlo.",
       updatedAt: waitingAt,
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_espera_conversion_xls", motivo: error }));
     triggerXlsConversion(id);
     return Response.json({
       processing: true,
@@ -1424,7 +1470,7 @@ export async function POST(request: Request) {
       processingProgress: 20,
       processingSummary: `PDF de ${(candidate.size / 1024 / 1024).toFixed(1)} MB: se comprime automáticamente antes de leerlo (los archivos de más de ${Math.round(LARGE_PDF_BYTES / 1024 / 1024)} MB no caben en el lector). No hay que volver a subirlo.`,
       updatedAt: waitingAt,
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_espera_compresion_pdf", motivo: error }));
     triggerPdfCompression(id);
     return Response.json({
       processing: true,
@@ -1447,6 +1493,33 @@ export async function POST(request: Request) {
   }
 
   if (deferProcessingRequested && !resumedRow) {
+    // Fase 2: con la cola durable encendida y este tipo migrado, el trabajo
+    // queda en el outbox de D1 y lo procesa el consumidor por fileId desde
+    // R2. Las conversiones pesadas siguen en GitHub (ramas anteriores).
+    if (tipoEnColaDurable(env as unknown as Record<string, unknown>, extension) &&
+      !esConversionPesada(extension, candidate.size, LARGE_PDF_BYTES)) {
+      await encolarProcesado({ fileId: id, enqueuedBy: user.email });
+      return Response.json({
+        processing: true,
+        file: publicFileRow(row, user),
+        receipt: {
+          outcome: "accepted",
+          area: classification.area,
+          areaLabel: initiallyProtectedUpload
+            ? "Buzón financiero protegido"
+            : areaLabels[classification.area],
+          publishedCount: 0,
+          unchangedCount: 0,
+          ignoredCount: 0,
+          warningCount: 0,
+          warnings: [],
+          newSectionCount: 0,
+          requiresAction: false,
+          nextAction: "No tienes que esperar ni volver a subirlo. Consulta «Mis cargas» para ver el resultado.",
+        },
+        message: "Archivo recibido y protegido. El análisis continúa automáticamente en segundo plano y te avisaremos al terminar.",
+      }, { status: 202 });
+    }
     scheduleBackgroundUploadProcessing({
       request,
       formData,
@@ -1556,6 +1629,7 @@ export async function POST(request: Request) {
       sourceCurrency: sourceCurrency === "USD" ? "USD" : "DOP",
       pdfPages: pdfTextItems,
       reprocess: reprocessRequested,
+      knownProfileIds: strongProfileIds(parseDetectedProfiles(row.detectedProfilesJson)),
     });
     // Relectura sin posiciones de texto: se pide al circuito de GitHub que lo
     // lea con el lector fijo (scripts/lector-fijo-pdf.mjs).
@@ -1591,6 +1665,20 @@ export async function POST(request: Request) {
       ),
     });
     const deterministicExtraction = lecturaInforme ? mergeExecutiveReport(lecturaDirecta, lecturaInforme) : lecturaDirecta;
+    // Huella de contenido (Fase 3): qué tipos trae el documento, lo diga o
+    // no su nombre. Decide la ficha, el alcance narrativo y la prioridad;
+    // sin señal fuerte se cae al nombre, como hasta ahora.
+    const detectedProfiles = mergeDetectedProfiles(
+      lecturaFija?.detectedProfiles,
+      deterministicExtraction.detectedProfiles,
+    );
+    const resolvedProfiles = resolveDocumentProfiles(candidate.name, detectedProfiles);
+    const strongIds = resolvedProfiles.strongIds;
+    // Un reporte de Seguridad renombrado se reconoce por su título en el
+    // texto: se pide igualmente su lectura con el lector fijo.
+    if (!lecturaFija && !pdfTextItems && extension === "pdf" && strongIds.includes("seguridad-semanal")) {
+      triggerUploadVerification(id);
+    }
     let extraction: Awaited<ReturnType<typeof extractDocumentWithAI>> = {
       ...deterministicExtraction,
       updateConfidences: deterministicExtraction.updates.map(() => 1),
@@ -1792,7 +1880,7 @@ export async function POST(request: Request) {
           .map((update, indice) => ({ update, confianza: iaExtraction.updateConfidences[indice] ?? iaExtraction.confidence }))
           .filter(({ update, confianza }) =>
             !complementoChocaConLector(update.key) && Number.isFinite(confianza) && confianza > 0 &&
-            complementaryNarrativeUpdateAllowed(update.key, candidate.name, clavesDeterministas));
+            complementaryNarrativeUpdateAllowed(update.key, candidate.name, clavesDeterministas, strongIds.length ? strongIds : undefined));
         extraction = {
           ...iaExtraction,
           updates: [...deterministicExtraction.updates, ...complemento.map(({ update }) => update)],
@@ -1817,7 +1905,52 @@ export async function POST(request: Request) {
         ],
       };
     }
-    const resumenMensualSeguridad = executiveSafetySummary(extraction.updates, candidate.name);
+    // Corte definitivo del expediente, ya con el contenido leído: declarado >
+    // contenido (moda de los cortes que traen los datos) > nombre >
+    // descripción > sin_corte. Así la portada del informe, el fin de semana de
+    // Seguridad, los ejecutados de la Curva S, la columna de corte de costos,
+    // el Gantt, el CSV/JSON o la IA fechan el expediente y el evento, en vez
+    // de quedar el nombre —o antes, el día de carga— como corte oficial.
+    const corteExpediente = resolveDocumentCutoff({
+      declaredCutoff,
+      fileName: candidate.name,
+      description,
+      contentCutoffs: extraction.updates.map((update) => update.cutoff ?? ""),
+      provisionalCutoff,
+    });
+    effectiveCutoff = corteExpediente.cutoff;
+    effectiveCutoffSource = corteExpediente.source;
+    effectiveCutoffReason = corteExpediente.reason;
+    if (!extraction.updates.length && !declaredCutoff.trim() && resumedRow?.detectedPeriod) {
+      // Reproceso cuya relectura no extrajo nada: se conserva el corte que el
+      // expediente ya tenía persistido (pudo salir del contenido en su día)
+      // en vez de degradarlo al nombre o a sin_corte por una lectura vacía.
+      effectiveCutoff = normalizeCutoffValue(resumedRow.detectedPeriod) || resumedRow.detectedPeriod;
+      // "" en expedientes anteriores a la migración: procedencia desconocida.
+      effectiveCutoffSource = resumedRow.cutoffSource as typeof effectiveCutoffSource;
+      effectiveCutoffReason = "";
+    }
+    // Los datos estampados con el provisional (defaults.cutoff de los
+    // lectores, catalogued_cutoff de la IA) o sin corte heredan el definitivo;
+    // un dato con corte propio distinto (una fila de serie, los ejecutados de
+    // la Curva S) conserva el suyo, que es el que ordena su clave. Todo corte
+    // queda en ISO: uno en formato español contaría como sin corte.
+    extraction = {
+      ...extraction,
+      updates: extraction.updates.map((update) => {
+        const ownCutoff = normalizeCutoffValue(update.cutoff ?? "");
+        return {
+          ...update,
+          cutoff: !ownCutoff || ownCutoff === provisionalCutoff ? effectiveCutoff : ownCutoff,
+        };
+      }),
+      // El motivo (declarado inválido o sin corte) va primero para que se vea
+      // en el recibo y en las notas de las propuestas, no enterrado.
+      warnings: effectiveCutoffReason
+        ? [effectiveCutoffReason, ...extraction.warnings]
+        : extraction.warnings,
+    };
+    const resumenMensualSeguridad = executiveSafetySummary(extraction.updates, candidate.name, strongIds.length ? strongIds : undefined);
     if (resumenMensualSeguridad) {
       // Los indicadores del mes se muestran como bloque documental propio.
       // La foto y la serie semanales siguen perteneciendo al reporte semanal.
@@ -1970,6 +2103,13 @@ export async function POST(request: Request) {
         confidence: candidatosProvisionales[index]?.candidato.confidence ?? extraction.confidence,
       })),
     ];
+    const perfilPorClave = new Map<string, string>();
+    for (const { update } of ingestionCandidates) {
+      const perfil = "detectedProfileId" in update ? update.detectedProfileId : undefined;
+      if (perfil && strongIds.includes(perfil) && !perfilPorClave.has(update.key)) {
+        perfilPorClave.set(update.key, perfil);
+      }
+    }
     const normalizacion = ingestionCandidates.length
       ? normalizeIngestedUpdatesResilient(
           ingestionCandidates.map(({ update }) => update),
@@ -1991,20 +2131,33 @@ export async function POST(request: Request) {
     // Un reporte de Seguridad no fija el corte de la obra (ver
     // projectCutoffSourceAllowed en lib/narrative-update-scope.ts).
     normalizacion.normalized = normalizacion.normalized
-      .filter((update) => projectCutoffSourceAllowed(update.key, resolvedArea, candidate.name));
+      .filter((update) => projectCutoffSourceAllowed(
+        update.key, resolvedArea, candidate.name, strongIds.length ? strongIds : undefined));
+    // Avisos de la huella: contenido que contradice el nombre, varios tipos
+    // en un archivo, o tipo no reconocido (sólo si trae datos que publicar,
+    // para no ensuciar el expediente de una foto o un acta).
+    const avisosHuella = resolvedProfiles.source === "ninguno" &&
+      !normalizacion.normalized.length && !extraction.unmappedCandidates.length
+      ? []
+      : resolvedProfiles.warnings;
+    if (avisosHuella.length) {
+      extraction = { ...extraction, warnings: [...extraction.warnings, ...avisosHuella] };
+    }
     // Ficha del tipo de archivo (lib/document-profiles.ts): un archivo
-    // recurrente sólo publica los datos de su ámbito.
+    // recurrente sólo publica los datos de su ámbito. La ficha sale del
+    // contenido (unión si es multipropósito) y sólo cae al nombre sin
+    // señal fuerte.
     const fueraDeFicha = normalizacion.normalized
-      .filter((update) => !documentProfileAllowsKey(candidate.name, update.key))
+      .filter((update) => !documentProfilesAllowKey(resolvedProfiles.profiles, update.key))
       .map((update) => update.key);
     if (fueraDeFicha.length) {
       normalizacion.normalized = normalizacion.normalized
-        .filter((update) => documentProfileAllowsKey(candidate.name, update.key));
+        .filter((update) => documentProfilesAllowKey(resolvedProfiles.profiles, update.key));
       extraction = {
         ...extraction,
         warnings: [
           ...extraction.warnings,
-          `${fueraDeFicha.length} dato(s) quedan fuera del ámbito de «${documentProfileFor(candidate.name)?.label ?? "este tipo de archivo"}» y no se publican: ${fueraDeFicha.slice(0, 5).join(", ")}${fueraDeFicha.length > 5 ? "…" : ""}.`,
+          `${fueraDeFicha.length} dato(s) quedan fuera del ámbito de «${resolvedProfiles.profiles.map((profile) => profile.label).join("» + «") || "este tipo de archivo"}» y no se publican: ${fueraDeFicha.slice(0, 5).join(", ")}${fueraDeFicha.length > 5 ? "…" : ""}.`,
         ],
       };
     }
@@ -2129,6 +2282,11 @@ export async function POST(request: Request) {
     const extractionSummary = [
       analysis.summary,
       extraction.summary,
+      // El motivo del corte queda en el resumen persistido del expediente.
+      effectiveCutoffReason,
+      effectiveCutoff
+        ? `Corte del expediente ${effectiveCutoff}${effectiveCutoffSource ? ` (${effectiveCutoffSource})` : ""}.`
+        : "",
       extraction.model !== "deterministic" ? `Análisis documental: ${extraction.model}.` : "",
       extraction.warnings.length ? `${extraction.warnings.length} advertencias de estructura.` : "",
       unchangedCount ? `${unchangedCount} dato(s) ya coincidían con el Centro de Control y no generaron otra revisión.` : "",
@@ -2178,13 +2336,18 @@ export async function POST(request: Request) {
     }).where(and(
       eq(unmappedFieldCandidates.fileId, id),
       eq(unmappedFieldCandidates.status, "pendiente"),
-    )).catch(() => undefined);
+    )).catch((error) => registrarError({ fileId: id, etapa: "cerrar_candidatos_sin_mapear", motivo: error }));
     const classifiedAt = new Date().toISOString();
     let classifiedFile: { id: string } | undefined;
     try {
       [classifiedFile] = await db.update(uploadedFiles).set({
         area: resolvedArea,
         documentType: resolvedDocumentType,
+        // Corte definitivo con su procedencia: la revisión y el evento de
+        // publicación leen detectedPeriod, así que aquí deja de ser el
+        // provisional del nombre cuando el contenido trae su fecha.
+        detectedPeriod: effectiveCutoff,
+        cutoffSource: effectiveCutoffSource,
         classificationConfidence: financeProtectedUpload
           ? Math.max(resolvedClassificationConfidence, extraction.confidence)
           : resolvedClassificationConfidence,
@@ -2199,6 +2362,9 @@ export async function POST(request: Request) {
           : preparedUpdates.length
             ? `${extractionSummary} Los ${unchangedCount} datos verificables ya estaban vigentes; no se alteró ninguna cifra.`
             : `${extractionSummary} El original quedó catalogado y no contiene cambios aplicables al modelo vivo.`,
+        detectedProfilesJson: detectedProfiles.length
+          ? serializeDetectedProfiles(detectedProfiles)
+          : row.detectedProfilesJson,
         extractionMode: extraction.model === "deterministic" ? analysis.extractionMode : "openai_responses",
         extractionConfidence: normalizedUpdates.length ? extraction.confidence : analysis.confidence,
         extractionSummary,
@@ -2238,7 +2404,7 @@ export async function POST(request: Request) {
     await db.delete(documentDataProposals).where(and(
       eq(documentDataProposals.fileId, id),
       ne(documentDataProposals.generation, extractionGeneration),
-    )).catch(() => undefined);
+    )).catch((error) => registrarError({ fileId: id, etapa: "borrar_propuestas_anteriores", motivo: error }));
     await db.insert(fileActivity).values({
       fileId: id,
       eventType: "extraccion_preparada",
@@ -2249,7 +2415,7 @@ export async function POST(request: Request) {
           : `Archivo dirigido a ${areaLabels[resolvedArea as keyof typeof areaLabels] ?? resolvedArea}. Quedó catalogado sin cambios aplicables al modelo vivo.`,
       actorEmail: user.email,
       actorName: user.displayName,
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId: id, etapa: "actividad_extraccion", motivo: error }));
     let automaticMessage = unchangedCount
       ? `${unchangedCount} datos se comprobaron y ya coincidían con el Centro de Control; el archivo quedó sincronizado sin alterar cifras ni crear una revisión duplicada.`
       : "";
@@ -2262,14 +2428,6 @@ export async function POST(request: Request) {
       ? { ...user, financeAccess: true }
       : user;
     const canPublishInArea = automaticPublicationRequested || !financeProtectedUpload || user.financeAccess;
-    const extractionConfidenceIsSafe = canAutomaticallyPublishExtraction({
-      model: extraction.model,
-      confidence: extraction.confidence,
-      updateConfidences: normalizedUpdateConfidences,
-      warnings: extraction.warnings,
-      updateCount: normalizedUpdateConfidences.length,
-    });
-    const liveValues = currentLiveData?.values ?? {};
     const confidenceByKey = new Map(
       normalizedUpdates.map((update, index) => [update.key, normalizedUpdateConfidences[index] ?? 0]),
     );
@@ -2291,46 +2449,13 @@ export async function POST(request: Request) {
       canPublishInArea &&
       normalizedUpdates.length > 0 &&
       Boolean(currentLiveData);
-    // Condiciones de cada dato: su área coincide, quien sube puede publicarlo y
-    // encaja en el contrato vivo. Antes esto se comprobaba con un `.every` que
-    // bloqueaba TODO el lote si un solo dato fallaba —justo lo que hacía que un
-    // informe con un dato dudoso de relleno no actualizara ninguna cifra. Ahora
-    // decide dato a dato: los que encajan se publican solos y el resto queda
-    // aislado con diagnóstico, sin bloquear el expediente.
-    // Un dato con corte anterior al que ya está publicado para su clave se
-    // aparta él solo, como cualquier otro dato inválido. Antes llegaba a
-    // publishLiveDataUpdates, cuya guarda de regresión rechaza el lote ENTERO
-    // por un único dato antiguo: el reporte de Seguridad de la semana 1 de
-    // octubre perdió así todas sus cifras porque safetyMetrics ya tenía la
-    // semana 4. La guarda sigue en la publicación como última defensa.
-    const publishedCutoffs = new Map(
-      (await selectLivePointCutoffs(
-        getD1JsonDatabase(),
-        normalizedUpdates.map((update) => update.key),
-      ).catch(() => [])).map((row) => [row.key, row.cutoff]),
-    );
-    const staleCutoffKeys = normalizedUpdates
-      .filter((update) => {
-        // Una serie que acumula una fila por reporte admite semanas anteriores:
-        // el valor vigente las une por corte (lib/accumulating-series.ts).
-        if ((ACCUMULATING_SERIES_KEYS as readonly string[]).includes(update.key)) return false;
-        // Una sección con el mismo nombre acumula lo que trae cada archivo,
-        // también de una semana anterior (lib/accumulating-sections.ts).
-        if (/^discoveredSections\.\d+$/.test(update.key)) return false;
-        const published = publishedCutoffs.get(update.key);
-        return published !== undefined && isCutoffOlder(update.cutoff, published);
-      })
-      .map((update) => update.key);
-    if (staleCutoffKeys.length) {
-      extraction = {
-        ...extraction,
-        warnings: [
-          ...extraction.warnings,
-          `${staleCutoffKeys.length} dato(s) son de un corte anterior al ya publicado y se conservan sin pisar el vigente: ${staleCutoffKeys.slice(0, 5).join(", ")}${staleCutoffKeys.length > 5 ? "…" : ""}.`,
-        ],
-      };
-    }
-    const staleCutoffKeySet = new Set(staleCutoffKeys);
+    // Condiciones de cada dato antes de publicar: su área coincide, quien
+    // sube puede publicarlo y no está marcado como dudoso. El contrato y el
+    // corte anterior ya no se pre-particionan aquí: los decide la
+    // publicación por grupos (lib/publish-live-data.ts), que aparta cada
+    // clave rechazada con su motivo real y publica el resto. Antes esta
+    // ruta apartaba el corte anterior y el contrato por su cuenta y el
+    // diagnóstico perdía el motivo concreto («no encaja en el contrato»).
     // Reglas de prioridad entre fuentes (lib/source-precedence.ts): un
     // documento de menos prioridad no pisa lo que ya fijó otro de más
     // prioridad para el mismo periodo.
@@ -2338,22 +2463,32 @@ export async function POST(request: Request) {
       (await selectLivePointSources(
         getD1JsonDatabase(),
         normalizedUpdates.map((update) => update.key),
-      ).catch(() => [])).map((row) => [row.key, row]),
+      ).catch((error) => { registrarError({ fileId: id, etapa: "leer_fuentes_publicadas", motivo: error }); return []; })).map((row) => [row.key, row]),
     );
     const lowerPriorityKeySet = new Set(normalizedUpdates
       .filter((update) => {
         const live = publishedSources.get(update.key);
-        return !staleCutoffKeySet.has(update.key) && blockedByHigherPrioritySource({
+        const liveProfiles = strongProfileIds(parseDetectedProfiles(live?.detectedProfilesJson));
+        const incomingProfile = perfilPorClave.get(update.key);
+        return blockedByHigherPrioritySource({
           key: update.key,
           incomingSource: candidate.name,
           incomingCutoff: update.cutoff,
+          // El tipo del que salió esta clave; sin etiqueta (complemento
+          // IA), la unión fuerte del archivo. Sin señal fuerte, el nombre.
+          incomingProfiles: incomingProfile ? [incomingProfile] : strongIds.length ? strongIds : undefined,
           liveSource: live?.sourceName,
           liveCutoff: live?.cutoff,
+          liveProfiles: liveProfiles.length ? liveProfiles : undefined,
         });
       })
       .map((update) => update.key));
     if (lowerPriorityKeySet.size) {
-      const fuente = physicalProgressSourceLabel(publishedSources.get([...lowerPriorityKeySet][0])?.sourceName ?? "");
+      const liveEjemplo = publishedSources.get([...lowerPriorityKeySet][0]);
+      const fuente = physicalProgressSourceLabel(
+        liveEjemplo?.sourceName ?? "",
+        strongProfileIds(parseDetectedProfiles(liveEjemplo?.detectedProfilesJson)),
+      );
       extraction = {
         ...extraction,
         warnings: [
@@ -2362,8 +2497,8 @@ export async function POST(request: Request) {
         ],
       };
     }
-    const updateIsAutoPublishable = (update: ReturnType<typeof normalizeLiveDataUpdates>[number], contractValues = liveValues) =>
-      !staleCutoffKeySet.has(update.key) &&
+    const updateIsAutoPublishable = (update: ReturnType<typeof normalizeLiveDataUpdates>[number]) =>
+      Boolean((update.cutoff ?? "").trim()) &&
       !lowerPriorityKeySet.has(update.key) &&
       (update.area === resolvedArea ||
         // El resumen ejecutivo contiene Seguridad aunque su área mayoritaria
@@ -2398,42 +2533,39 @@ export async function POST(request: Request) {
       (publicationActor.financeAccess || !isFinancialLiveKey(update.key)) &&
       !unsafeAgentKeys.has(update.key) &&
       (confidenceByKey.get(update.key) ?? 0) > 0 &&
-      isSafeAutomaticStructuredUpdate(update) &&
-      individualUpdateContractIsSafe(update, contractValues);
-    // Si todo el lote encaja (además, como lote atómico en el contrato), se
-    // publica entero —cero cambio de comportamiento cuando todo cuadra—. Si no,
-    // se publican los datos que individualmente son seguros y el resto se
-    // cierra como diagnóstico, en vez de bloquear el informe completo.
-    const wholeBatchSafe = batchPreconditions &&
-      extractionConfidenceIsSafe &&
-      agentValidation.safe &&
-      normalizedUpdates.every((update) => updateIsAutoPublishable(update)) &&
-      automaticContractIsSafe(normalizedUpdates, liveValues);
-    const autoPublishable = wholeBatchSafe
-      ? normalizedUpdates
-      : batchPreconditions
-        ? selectContractSafeUpdates(normalizedUpdates, liveValues, updateIsAutoPublishable)
-        : [];
-    // Por qué se queda fuera cada dato descartado. Antes sólo se contaban
-    // ("2 entradas no válidas se aislaron") y no había forma de saber si se
-    // perdía algo que debía publicarse. Sólo claves y motivos, nunca valores.
+      isSafeAutomaticStructuredUpdate(update);
+    // Los candidatos que superan las condiciones previas van a la
+    // publicación por grupos: allí se validan secuencialmente contra el
+    // estado con sólo las aceptadas (contrato, corte, duplicados, permiso
+    // financiero) y cada rechazada vuelve con su motivo.
+    const autoPublishable = batchPreconditions
+      ? normalizedUpdates.filter((update) => updateIsAutoPublishable(update))
+      : [];
+    // Por qué se queda fuera cada dato descartado antes de publicar. Sólo
+    // claves y motivos, nunca valores. Las rechazadas de la publicación se
+    // fusionan en el mismo diagnóstico tras publicar, sin perder su motivo.
     const rejectionReason = (update: ReturnType<typeof normalizeLiveDataUpdates>[number]) => {
+      if (!update.cutoff.trim()) return "no se ha identificado fecha de corte; queda para revisión";
       if (!batchPreconditions) return "el lote no cumple las condiciones previas de publicación automática";
-      if (staleCutoffKeySet.has(update.key)) return "su corte es anterior al ya publicado";
       if (lowerPriorityKeySet.has(update.key)) return "una fuente con más prioridad ya fijó este dato";
       if (!publicationActor.financeAccess && isFinancialLiveKey(update.key)) return "dato financiero sin permiso de Finanzas";
       if (unsafeAgentKeys.has(update.key)) return "la validación de la IA lo marcó como dudoso";
       if ((confidenceByKey.get(update.key) ?? 0) <= 0) return "confianza nula en la extracción";
       if (!isSafeAutomaticStructuredUpdate(update)) return "clave no admitida para publicación automática";
-      if (!individualUpdateContractIsSafe(update, liveValues)) return "no encaja en el contrato del dato vivo";
       return "su área no coincide con la del archivo";
     };
-    const rejectedUpdates = wholeBatchSafe ? [] : normalizedUpdates.filter((update) => !autoPublishable.includes(update));
-    if (rejectedUpdates.length) {
+    const diagnosticoDescartadas: Array<{ clave: string; motivo: string }> =
+      normalizedUpdates
+        .filter((update) => !autoPublishable.includes(update))
+        .map((update) => ({ clave: update.key, motivo: rejectionReason(update) }));
+    const registrarDiagnosticoDescartadas = async () => {
+      // Sin corte no hay descarte: las propuestas quedan pendientes de
+      // revisión, así que no se registra un «datos_descartados» que no ocurrió.
+      if (!diagnosticoDescartadas.length || effectiveCutoffSource === "sin_corte") return;
       const grouped = new Map<string, string[]>();
-      for (const update of rejectedUpdates) {
-        const reason = rejectionReason(update);
-        grouped.set(reason, [...(grouped.get(reason) ?? []), update.key]);
+      for (const descartada of diagnosticoDescartadas) {
+        const motivo = descartada.motivo.replace(/: /g, " — ").replace(/ · /g, ", ");
+        grouped.set(motivo, [...(grouped.get(motivo) ?? []), descartada.clave]);
       }
       await db.insert(fileActivity).values({
         fileId: id,
@@ -2444,12 +2576,14 @@ export async function POST(request: Request) {
           .slice(0, 1900),
         actorEmail: user.email,
         actorName: user.displayName,
-      }).catch(() => undefined);
-    }
+      }).catch((error) => registrarError({ fileId: id, etapa: "actividad_datos_descartados", motivo: error }));
+    };
+    let publicationPublicadas: string[] = [];
+    let publicationRechazadas: Array<{ clave: string; codigo: string; motivo: string }> = [];
+    let publicationSinAceptadas = false;
     let publicationVerification: Awaited<ReturnType<typeof publishLiveDataUpdates>>["verification"] | null = null;
     if (autoPublishable.length) {
       publicationStarted = true;
-      const isFullBatch = autoPublishable.length === normalizedUpdates.length;
       const publication = await publishLiveDataUpdates({
         normalized: autoPublishable,
         actor: publicationActor,
@@ -2464,6 +2598,7 @@ export async function POST(request: Request) {
         sourceAuthority: financialValidation.authority.filter((decision) =>
           autoPublishable.some((update) => update.key === decision.key)),
         affectedViews: financialValidation.affectedViews,
+        diagnosticoDescartadas: false,
         reviewClosure: {
           mode: "insert" as const,
           fileId: id,
@@ -2474,29 +2609,38 @@ export async function POST(request: Request) {
           // publicación conserva la clave estable de siempre.
           requestKey: reprocessing ? `auto:${id}:${extractionGeneration}` : `auto:${id}`,
           completedAction: "aprobado_automatico",
-          note: isFullBatch
-            ? "Publicación automática de hechos explícitos con confianza positiva, validados por el contrato vivo."
-            : "Publicación automática parcial: los hechos válidos se publicaron y las entradas rechazadas se aislaron sin bloquear el expediente.",
+          note: "Publicación automática por grupos de hechos explícitos con confianza positiva: los válidos se publican y las entradas rechazadas se aíslan con su motivo sin bloquear el expediente.",
           proposalCount: normalizedUpdates.length,
-          ...(isFullBatch ? {} : { publishedKeys: autoPublishable.map((update) => update.key) }),
         },
       });
-      publicationCompleted = true;
-      publicationVerification = publication.verification;
-      agentPublishedCount = autoPublishable.length;
-      automaticMessage = isFullBatch
-        ? `${autoPublishable.length} datos se han actualizado automáticamente en la revisión ${publication.id}; las cifras y gráficas se refrescarán en menos de 5 segundos.`
-        : `${autoPublishable.length} de ${normalizedUpdates.length} cambios válidos se han actualizado automáticamente en la revisión ${publication.id}; los demás quedaron diagnosticados y cerrados sin bloquear el expediente.`;
+      publicationPublicadas = publication.publicadas;
+      publicationRechazadas = publication.rechazadas;
+      diagnosticoDescartadas.push(...publication.rechazadas);
+      const isFullBatch = publication.publicadas.length === normalizedUpdates.length;
+      if (publication.publicadas.length) {
+        publicationCompleted = true;
+        publicationVerification = publication.verification;
+        agentPublishedCount = publication.publicadas.length;
+        automaticMessage = isFullBatch
+          ? `${publication.publicadas.length} datos se han actualizado automáticamente en la revisión ${publication.id}; las cifras y gráficas se refrescarán en menos de 5 segundos.`
+          : `${publication.publicadas.length} de ${normalizedUpdates.length} cambios válidos se han actualizado automáticamente en la revisión ${publication.id}; los demás quedaron diagnosticados y cerrados sin bloquear el expediente.`;
+      } else {
+        // Ninguna aceptada: la publicación ya cerró la revisión sin crear
+        // evento; aquí sólo queda el diagnóstico fusionado y el aviso.
+        publicationSinAceptadas = true;
+        automaticallyDiscardedCount = normalizedUpdates.length;
+        automaticMessage = `El archivo quedó procesado con diagnóstico. Ningún dato se publicó: ${diagnosticoDescartadas.map((d) => `${d.clave}: ${d.motivo}`).join(" · ")}`.slice(0, 1900);
+      }
       if (isFullBatch && buildingScopeIncomplete) {
         await db.update(uploadedFiles).set({
           reviewStatus: "aprobado_con_alertas",
           processingSummary: `${extractionSummary} Los datos verificables se publicaron en la revisión ${publication.id}. No se inventó avance para ${missingExpectedBuildingCodes.join(", ")}; la ausencia quedó registrada como diagnóstico.`,
           updatedAt: new Date().toISOString(),
-        }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_aprobado_con_alertas", motivo: error }));
       }
-      if (!isFullBatch) {
+      if (publication.publicadas.length && !isFullBatch) {
         const resolvedAt = new Date().toISOString();
-        const discarded = normalizedUpdates.length - autoPublishable.length;
+        const discarded = normalizedUpdates.length - publication.publicadas.length;
         automaticallyDiscardedCount += discarded;
         await db.update(uploadedFiles).set({
           status: "integrado",
@@ -2504,12 +2648,22 @@ export async function POST(request: Request) {
           processingProgress: 100,
           requiresReview: false,
           reviewStatus: "aprobado_con_alertas",
-          processingSummary: `${extractionSummary} ${autoPublishable.length} cambios se publicaron en la revisión ${publication.id}; ${discarded} entradas no válidas se aislaron automáticamente sin bloquear los datos correctos.${buildingScopeIncomplete ? ` El lector no encontró avance verificable para ${missingExpectedBuildingCodes.join(", ")}.` : ""}`,
+          processingSummary: `${extractionSummary} ${publication.publicadas.length} cambios se publicaron en la revisión ${publication.id}; ${discarded} entradas no válidas se aislaron automáticamente sin bloquear los datos correctos.${buildingScopeIncomplete ? ` El lector no encontró avance verificable para ${missingExpectedBuildingCodes.join(", ")}.` : ""}`,
           updatedAt: resolvedAt,
-        }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+        }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "marcar_sincronizado", motivo: error }));
       }
     }
-    if (normalizedUpdates.length && !publicationCompleted && automaticPublicationRequested) {
+    await registrarDiagnosticoDescartadas();
+    if (normalizedUpdates.length && !publicationCompleted && !publicationSinAceptadas && automaticPublicationRequested &&
+      effectiveCutoffSource === "sin_corte") {
+      // Sin fecha de corte en ningún sitio no se publica con el día de carga
+      // ni se descarta en silencio: el expediente queda como lo dejó la
+      // clasificación (pendiente_revision / listo_revision, requiresReview)
+      // con el motivo en el resumen, para que una persona declare el corte
+      // en la bandeja de revisión y apruebe desde ahí.
+      automaticMessage = `El archivo quedó pendiente de revisión: ${effectiveCutoffReason} ` +
+        "Declara la fecha de corte en la bandeja de revisión para publicar sus datos; no se ha usado el día de carga.";
+    } else if (normalizedUpdates.length && !publicationCompleted && !publicationSinAceptadas && automaticPublicationRequested) {
       const resolvedAt = new Date().toISOString();
       automaticallyDiscardedCount = normalizedUpdates.length;
       await db.update(documentDataProposals).set({
@@ -2537,7 +2691,7 @@ export async function POST(request: Request) {
     if (extraction.unmappedCandidates.length) {
       const materializedDynamicKeys = new Set([
         ...changeSet.unchanged.map((update) => update.key),
-        ...(publicationCompleted ? autoPublishable.map((update) => update.key) : []),
+        ...publicationPublicadas,
       ]);
       // notify_unmapped_field_candidate_created (migración 0020) genera la
       // notificación al insertar. El estado refleja el resultado real de la
@@ -2547,7 +2701,10 @@ export async function POST(request: Request) {
           const materialized = materializedDynamicKeys.has(seccionesDescubiertas[index]?.key ?? "");
           // Una semana anterior no pisa la sección que ya actualizó otra
           // posterior: no queda pendiente, queda superada.
-          const superseded = !materialized && staleCutoffKeySet.has(seccionesDescubiertas[index]?.key ?? "");
+          const superseded = !materialized && publicationRechazadas.some(
+            (rechazada) => rechazada.codigo === "corte_anterior" &&
+              rechazada.clave === (seccionesDescubiertas[index]?.key ?? ""),
+          );
           return {
             id: crypto.randomUUID(),
             fileId: id,
@@ -2568,10 +2725,12 @@ export async function POST(request: Request) {
                 : "La sección quedó preparada para reintento automático; todavía no se ha publicado.",
           };
         }),
-      ).catch(() => undefined);
+      ).catch((error) => registrarError({ fileId: id, etapa: "insertar_candidatos_sin_mapear", motivo: error }));
     }
     const templateSucceeded = publicationCompleted || unchangedCount > 0;
-    const learnedUpdates = publicationCompleted ? autoPublishable : preparedUpdates;
+    const learnedUpdates = publicationCompleted
+      ? autoPublishable.filter((update) => publicationPublicadas.includes(update.key))
+      : preparedUpdates;
     if (templateSucceeded) {
       const templateId = matchedTemplateId || crypto.randomUUID();
       const [storedTemplate] = await db.insert(documentTemplates).values({
@@ -2618,7 +2777,7 @@ export async function POST(request: Request) {
         failureCount: sql`${documentTemplates.failureCount} + 1`,
         lastRunAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      }).where(eq(documentTemplates.id, matchedTemplateId)).catch(() => undefined);
+      }).where(eq(documentTemplates.id, matchedTemplateId)).catch((error) => registrarError({ fileId: id, etapa: "plantilla_registrar_exito", motivo: error }));
     }
     if (agentRunId) {
       await db.update(ingestionAgentRuns).set({
@@ -2656,7 +2815,7 @@ export async function POST(request: Request) {
               : `El agente contrastó ${agentProposedCount} dato(s); el original y el diagnóstico quedan trazados.`,
         actorEmail: user.email,
         actorName: user.displayName,
-      }).catch(() => undefined);
+      }).catch((error) => registrarError({ fileId: id, etapa: "actividad_agente_extraccion", motivo: error }));
     }
     const financialReceipt = financeProtectedUpload ? {
       status: financialValidation.status,
@@ -2706,7 +2865,7 @@ export async function POST(request: Request) {
     };
     await db.update(uploadedFiles).set({
       processingReceiptJson: JSON.stringify(storedReceipt),
-    }).where(eq(uploadedFiles.id, id)).catch(() => undefined);
+    }).where(eq(uploadedFiles.id, id)).catch((error) => registrarError({ fileId: id, etapa: "guardar_recibo_procesamiento", motivo: error }));
     let currentRow = row;
     try {
       const [freshRow] = await db.select().from(uploadedFiles).where(eq(uploadedFiles.id, id)).limit(1);
@@ -2800,7 +2959,7 @@ export async function POST(request: Request) {
     // de scheduleBackgroundUploadProcessing vuelve a pagar cualquier lectura
     // de IA ya hecha en este intento para llegar otra vez al mismo rechazo
     // determinista (contrato vivo, validación financiera, etc.).
-    const retryWorthy = error instanceof Error && /SQLITE_BUSY|database is locked|D1_ERROR|ETIMEDOUT|ECONNRESET|la generaci[oó]n documental cambi[oó]|publicaci[oó]n no coincide con el contrato transaccional|no respondi[oó] dentro del tiempo de espera|no se pudo conectar con la api de openai/i.test(error.message);
+    const retryWorthy = error instanceof Error && /CONFLICT:|cambió durante la extracción|SQLITE_BUSY|database is locked|D1_ERROR|ETIMEDOUT|ECONNRESET|la generaci[oó]n documental cambi[oó]|publicaci[oó]n no coincide con el contrato transaccional|no respondi[oó] dentro del tiempo de espera|no se pudo conectar con la api de openai/i.test(error.message);
     if (agentRunId) {
       await db.update(ingestionAgentRuns).set({
         templateId: matchedTemplateId,
@@ -2819,14 +2978,14 @@ export async function POST(request: Request) {
         estimatedCostUsdMicros: agentEstimatedCostUsdMicros,
         error: debugDetail,
         completedAt: new Date().toISOString(),
-      }).where(eq(ingestionAgentRuns.id, agentRunId)).catch(() => undefined);
+      }).where(eq(ingestionAgentRuns.id, agentRunId)).catch((error) => registrarError({ fileId: id, etapa: "cerrar_ejecucion_agente", motivo: error }));
     }
     if (matchedTemplateId && !publicationCompleted) {
       await db.update(documentTemplates).set({
         failureCount: sql`${documentTemplates.failureCount} + 1`,
         lastRunAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      }).where(eq(documentTemplates.id, matchedTemplateId)).catch(() => undefined);
+      }).where(eq(documentTemplates.id, matchedTemplateId)).catch((error) => registrarError({ fileId: id, etapa: "plantilla_registrar_fallo", motivo: error }));
     }
     let authoritativePointerReadSucceeded = false;
     if (!extractionCommitted && extractionGeneration) {
@@ -2850,7 +3009,7 @@ export async function POST(request: Request) {
       await db.delete(documentDataProposals).where(and(
         eq(documentDataProposals.fileId, id),
         eq(documentDataProposals.generation, extractionGeneration),
-      )).catch(() => undefined);
+      )).catch((error) => registrarError({ fileId: id, etapa: "borrar_propuestas_observado", motivo: error }));
     }
     const processingSummary = publicationCompleted
       ? "Los datos llegaron a publicarse, pero el cierre administrativo quedó incompleto. El original, el historial y las propuestas se conservan para conciliación."
@@ -2862,6 +3021,8 @@ export async function POST(request: Request) {
       processingStage: "observado",
       processingProgress: publicationCompleted ? 95 : 60,
       processingSummary,
+      lastProcessingError: debugDetail.slice(0, 300),
+      processingReceiptJson: JSON.stringify({ outcome: "observed", retryWorthy }),
       requiresReview: true,
       reviewStatus: "cambios_solicitados",
       // If classification never completed, the provisional document type
@@ -2882,7 +3043,7 @@ export async function POST(request: Request) {
           eq(uploadedFiles.deletedAt, ""),
           eq(uploadedFiles.processingStage, "extraccion_en_curso"),
           eq(uploadedFiles.updatedAt, row.updatedAt),
-        )).catch(() => undefined);
+        )).catch((error) => registrarError({ fileId: id, etapa: "marcar_observado", motivo: error }));
     scheduleNotificationDispatch();
     await db.insert(fileActivity).values({
       fileId: id,
@@ -2890,7 +3051,7 @@ export async function POST(request: Request) {
       message: processingSummary,
       actorEmail: user.email,
       actorName: user.displayName,
-    }).catch(() => undefined);
+    }).catch((error) => registrarError({ fileId: id, etapa: "actividad_procesamiento_observado", motivo: error }));
     let currentRow = row;
     try {
       const [freshRow] = await db.select().from(uploadedFiles).where(eq(uploadedFiles.id, id)).limit(1);

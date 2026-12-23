@@ -1,4 +1,5 @@
 import * as ganttHtml from "../lib/gantt-html.ts";
+import * as documentFingerprint from "../lib/document-fingerprint.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -59,6 +60,7 @@ async function cargarIngestion() {
     if (especificador === "./progress-model") return progressModel;
     if (especificador === "./urbanism-disciplines") return urbanismDisciplines;
     if (especificador === "./gantt-html") return ganttHtml;
+    if (especificador === "./document-fingerprint.ts") return documentFingerprint;
     throw new Error(`Import inesperado: ${especificador}`);
   });
 }

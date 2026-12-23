@@ -180,9 +180,21 @@ export const uploadedFiles = sqliteTable(
     nextRetryAt: text("next_retry_at").notNull().default(""),
     lastProcessingError: text("last_processing_error").notNull().default(""),
     requiresReview: integer("requires_review", { mode: "boolean" }).notNull().default(true),
+    // Publicación automática pedida al subir (autoPublish). Se persiste para
+    // que la cola durable respete la revisión manual deliberada
+    // (autoPublish=false): el barrido no publica un contraste con 0.
+    autoPublish: integer("auto_publish", { mode: "boolean" }).notNull().default(true),
     projectId: text("project_id").notNull().default("araya"),
     documentType: text("document_type").notNull().default("documento_general"),
     detectedPeriod: text("detected_period").notNull().default(""),
+    // Tipos reconocidos por el contenido (Fase 3, lib/document-fingerprint.ts):
+    // JSON de [{id, evidence, strength}]. Vacío en el histórico anterior a
+    // la huella; la prioridad cae entonces al nombre, como hasta ahora.
+    detectedProfilesJson: text("detected_profiles_json").notNull().default(""),
+    // Procedencia del corte de detectedPeriod: declarado | contenido |
+    // nombre | descripcion | sin_corte. "" en expedientes anteriores a la
+    // migración 0034, cuya procedencia no se conoce y no se inventa.
+    cutoffSource: text("cutoff_source").notNull().default(""),
     extractionMode: text("extraction_mode").notNull().default("asistida"),
     extractionConfidence: real("extraction_confidence").notNull().default(0),
     extractionSummary: text("extraction_summary").notNull().default(""),
@@ -225,6 +237,12 @@ export const uploadedFiles = sqliteTable(
     index("uploaded_files_ingestion_version_idx").on(table.ingestionVersion),
     index("uploaded_files_derived_from_idx").on(table.derivedFromFileId),
     index("uploaded_files_superseded_by_idx").on(table.supersededByFileId),
+    // Optimización Cloudflare Free (0036): barrido de atascados del cron y
+    // búsqueda por clave de almacenamiento en la limpieza de subidas.
+    index("uploaded_files_stage_updated_idx")
+      .on(table.processingStage, table.updatedAt, table.id)
+      .where(sql`${table.deletedAt} = ''`),
+    index("uploaded_files_storage_key_idx").on(table.storageKey),
   ],
 );
 
@@ -320,7 +338,10 @@ export const fileActivity = sqliteTable(
     actorName: text("actor_name").notNull(),
     createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   },
-  (table) => [index("file_activity_file_id_idx").on(table.fileId)],
+  (table) => [
+    index("file_activity_file_id_idx").on(table.fileId),
+    index("file_activity_file_event_idx").on(table.fileId, table.eventType),
+  ],
 );
 
 export const liveDataEvents = sqliteTable(
@@ -827,5 +848,91 @@ export const userAutomationPreferences = sqliteTable(
   },
   (table) => [
     index("user_automation_preferences_digest_idx").on(table.digestFrequency),
+  ],
+);
+
+/**
+ * Fase 2: outbox durable de trabajos de procesamiento.
+ *
+ * Una fila por trabajo vivo de un expediente (clave de idempotencia única
+ * entre los no finales vía índice parcial en la migración). El original ya
+ * está en R2 y la fila de uploaded_files ya existe cuando se encola: el
+ * consumidor trabaja por fileId leyendo de R2, sin re-subir el archivo.
+ * Migración aditiva: tabla nueva, no toca datos existentes.
+ */
+export const fileProcessingJobs = sqliteTable(
+  "file_processing_jobs",
+  {
+    id: text("id").primaryKey(),
+    fileId: text("file_id").notNull(),
+    kind: text("kind").notNull().default("procesar_archivo"),
+    status: text("status").notNull().default("pendiente"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextRetryAt: text("next_retry_at").notNull().default(""),
+    leaseOwner: text("lease_owner").notNull().default(""),
+    leaseExpiresAt: text("lease_expires_at").notNull().default(""),
+    heartbeatAt: text("heartbeat_at").notNull().default(""),
+    lastError: text("last_error").notNull().default(""),
+    enqueuedBy: text("enqueued_by").notNull().default(""),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    completedAt: text("completed_at").notNull().default(""),
+  },
+  (table) => [
+    index("file_processing_jobs_status_retry_idx").on(table.status, table.nextRetryAt),
+    index("file_processing_jobs_file_idx").on(table.fileId),
+    index("file_processing_jobs_lease_idx").on(table.status, table.leaseExpiresAt),
+    index("file_processing_jobs_vivos_updated_idx")
+      .on(table.updatedAt, table.id)
+      .where(sql`${table.status} IN ('pendiente', 'reintentando', 'en_curso')`),
+  ],
+);
+
+/**
+ * Fase 4: sesiones de subida directa a R2.
+ *
+ * Una fila por autorización firmada: ata la clave del objeto
+ * (direct-uploads/<id>/…) a la persona que la pidió, a lo declarado
+ * (nombre, tamaño, tipo, SHA-256) y a su caducidad. El id de la sesión
+ * es también el id del expediente que nace al confirmar, así que la
+ * confirmación es de un solo uso y el barrido de huérfanos sabe qué
+ * objetos puede borrar sin tocar originales ya confirmados.
+ * Migración aditiva: tabla nueva, no toca datos existentes.
+ */
+export const directUploadSessions = sqliteTable(
+  "direct_upload_sessions",
+  {
+    id: text("id").primaryKey(),
+    uploaderEmail: text("uploader_email").notNull(),
+    uploaderName: text("uploader_name").notNull().default(""),
+    originalName: text("original_name").notNull(),
+    safeName: text("safe_name").notNull(),
+    extension: text("extension").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    storageKey: text("storage_key").notNull(),
+    // pendiente | confirmando | confirmada | rechazada | expirada
+    status: text("status").notNull().default("pendiente"),
+    // Metadatos de la carga (área, descripción, corte declarado, moneda,
+    // origen, autoPublish y clasificación provisional) en JSON: los
+    // mismos que la subida actual recibe por formulario.
+    metadataJson: text("metadata_json").notNull().default("{}"),
+    expiresAt: text("expires_at").notNull(),
+    confirmedAt: text("confirmed_at").notNull().default(""),
+    // Cuándo consta borrado el objeto huérfano/rechazado; vacío = aún no.
+    cleanedAt: text("cleaned_at").notNull().default(""),
+    lastError: text("last_error").notNull().default(""),
+    createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    index("direct_upload_sessions_status_expires_idx").on(table.status, table.expiresAt),
+    index("direct_upload_sessions_uploader_idx").on(table.uploaderEmail, table.createdAt),
+    uniqueIndex("direct_upload_sessions_storage_key_idx").on(table.storageKey),
+    index("direct_upload_sessions_limpieza_idx")
+      .on(table.expiresAt)
+      .where(sql`${table.cleanedAt} = ''`),
   ],
 );

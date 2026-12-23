@@ -2,6 +2,7 @@ import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { ACCUMULATING_SERIES_KEYS, mergeAccumulatingSeries, type SeriesCandidate } from "./accumulating-series";
 import { projectCutoffSourceAllowed } from "./narrative-update-scope";
+import { parseDetectedProfiles, strongProfileIds } from "./document-fingerprint.ts";
 import { applyAccumulatingSections, type SectionPublication } from "./accumulating-sections";
 import { liveDataEvents, liveDataHistory, uploadedFiles } from "../db/schema";
 import {
@@ -41,6 +42,8 @@ export type PublishedLiveDataRow = {
   linkedFileSupersededByFileId: string | null;
   linkedFileArea: string | null;
   linkedFileDocumentType: string | null;
+  // Huella de contenido del archivo de origen (Fase 3), si la tiene guardada.
+  linkedFileDetectedProfilesJson?: string | null;
   eventContainsProtectedHistory?: boolean;
 };
 
@@ -206,21 +209,7 @@ export function deriveEffectiveLiveDataSnapshot(
   financeAccess: boolean,
 ): EffectiveLiveDataSnapshot {
   const publishedRows = inputRows.filter((row) => row.eventStatus === "published");
-  const exactWinnerByKey = new Map<string, PublishedLiveDataRow>();
   const eventProtected = new Map<number, boolean>();
-  // Ganador por clave, elegido explícitamente y no ordenando todas las filas
-  // con compareEffectiveRevision: esa comparación no es transitiva (una fila
-  // sin corte se compara por publicación y dos fechadas por corte, así que
-  // "sin corte rev 117" > "corte 18/11 rev 114" > "corte 31/10 rev 118" >
-  // "sin corte rev 117" es un ciclo) y Array.sort con un comparador así
-  // devuelve cualquier orden. El 18/11/2026 eso devolvió Vialidad a 7 %.
-  // Regla: la mejor fila fechada (corte más reciente, luego publicación) y la
-  // última sin corte; entre ambas manda la publicada después.
-  const bestDatedByKey = new Map<string, PublishedLiveDataRow>();
-  const latestUndatedByKey = new Map<string, PublishedLiveDataRow>();
-  const byPublication = (left: PublishedLiveDataRow, right: PublishedLiveDataRow) =>
-    left.eventId !== right.eventId ? left.eventId - right.eventId : left.historyId - right.historyId;
-
   for (const row of publishedRows) {
     if (
       row.eventContainsProtectedHistory === true ||
@@ -231,28 +220,101 @@ export function deriveEffectiveLiveDataSnapshot(
     ) {
       eventProtected.set(row.eventId, true);
     }
-    if (!sourceIsActive(row)) continue;
-    // Un reporte de Seguridad publicado antes de esta regla pudo fijar el
-    // corte de la obra; no cuenta (ver projectCutoffSourceAllowed).
-    if (!projectCutoffSourceAllowed(row.key, row.linkedFileArea || row.area, row.sourceName)) continue;
-    if (normalizedCutoff(row)) {
-      const current = bestDatedByKey.get(row.key);
-      if (!current || compareEffectiveRevision(row, current) > 0) bestDatedByKey.set(row.key, row);
-    } else {
-      const current = latestUndatedByKey.get(row.key);
-      if (!current || byPublication(row, current) > 0) latestUndatedByKey.set(row.key, row);
-    }
-  }
-  for (const key of new Set([...bestDatedByKey.keys(), ...latestUndatedByKey.keys()])) {
-    const dated = bestDatedByKey.get(key);
-    const undated = latestUndatedByKey.get(key);
-    const winner = dated && undated ? (byPublication(undated, dated) > 0 ? undated : dated) : (dated ?? undated);
-    if (winner) exactWinnerByKey.set(key, winner);
   }
 
-  // A complete root/branch replaces every older child below it. A newer child
-  // remains an intentional patch over an older root and is materialized after
-  // that root by materializeLiveRoot().
+  // Siguiente candidato válido (Fase 3). Antes se elegía UN ganador por clave
+  // y los filtros posteriores (fuente retirada, corte de Seguridad, área
+  // protegida, JSON corrupto, redacción) podían tumbarlo: la clave desaparecía
+  // del snapshot y materializeLiveRoot dejaba la semilla demo, aunque hubiera
+  // una publicación anterior perfectamente válida. Ahora cada clave tiene su
+  // lista ordenada de candidatos y gana el primero que pasa TODOS los filtros;
+  // la semilla sólo aparece si ninguno es válido.
+  //
+  // La lista no se ordena con compareEffectiveRevision: esa comparación no es
+  // transitiva (una fila sin corte se compara por publicación y dos fechadas
+  // por corte, así que "sin corte rev 117" > "corte 18/11 rev 114" >
+  // "corte 31/10 rev 118" > "sin corte rev 117" es un ciclo) y Array.sort con
+  // un comparador así devuelve cualquier orden. El 18/11/2026 eso devolvió
+  // Vialidad a 7 %. La regla de siempre se aplica por cabezas: las fechadas
+  // van ordenadas por corte (luego publicación) y las sin corte por
+  // publicación; entre la mejor fechada que queda y la última sin corte que
+  // queda manda la publicada después, y se repite con el siguiente de cada
+  // lista. El primer elemento es exactamente el ganador de antes.
+  const byPublication = (left: PublishedLiveDataRow, right: PublishedLiveDataRow) =>
+    left.eventId !== right.eventId ? left.eventId - right.eventId : left.historyId - right.historyId;
+  const datedByKey = new Map<string, PublishedLiveDataRow[]>();
+  const undatedByKey = new Map<string, PublishedLiveDataRow[]>();
+  for (const row of publishedRows) {
+    const bucket = normalizedCutoff(row) ? datedByKey : undatedByKey;
+    const list = bucket.get(row.key) ?? [];
+    list.push(row);
+    bucket.set(row.key, list);
+  }
+  const orderedCandidates = (key: string): PublishedLiveDataRow[] => {
+    const dated = [...(datedByKey.get(key) ?? [])].sort((left, right) =>
+      normalizedCutoff(right).localeCompare(normalizedCutoff(left)) || byPublication(right, left));
+    const undated = [...(undatedByKey.get(key) ?? [])].sort((left, right) => byPublication(right, left));
+    const ordered: PublishedLiveDataRow[] = [];
+    let datedIndex = 0;
+    let undatedIndex = 0;
+    while (datedIndex < dated.length || undatedIndex < undated.length) {
+      const nextDated = dated[datedIndex];
+      const nextUndated = undated[undatedIndex];
+      if (nextDated && nextUndated) {
+        if (byPublication(nextUndated, nextDated) > 0) {
+          ordered.push(nextUndated);
+          undatedIndex += 1;
+        } else {
+          ordered.push(nextDated);
+          datedIndex += 1;
+        }
+      } else if (nextDated) {
+        ordered.push(nextDated);
+        datedIndex += 1;
+      } else if (nextUndated) {
+        ordered.push(nextUndated);
+        undatedIndex += 1;
+      }
+    }
+    return ordered;
+  };
+
+  // Todos los filtros que antes tumbaban al ganador ya elegido, ahora como
+  // condición para ser candidato válido. Devuelve el valor visible o
+  // undefined si el candidato no puede ganar para este lector.
+  const visibleValueOf = (row: PublishedLiveDataRow): LiveDataValue | undefined => {
+    if (!sourceIsActive(row)) return undefined;
+    // Un reporte de Seguridad publicado antes de esta regla pudo fijar el
+    // corte de la obra; no cuenta (ver projectCutoffSourceAllowed).
+    const perfilesFuente = strongProfileIds(parseDetectedProfiles(row.linkedFileDetectedProfilesJson));
+    if (!projectCutoffSourceAllowed(
+      row.key, row.linkedFileArea || row.area, row.sourceName,
+      perfilesFuente.length ? perfilesFuente : undefined,
+    )) return undefined;
+    if (!financeAccess && requiresFinanceAccessForArea(row.area)) return undefined;
+    const parsed = parseLiveValue(row.valueJson);
+    if (parsed === undefined) return undefined;
+    return financeAccess ? parsed : redactFinancialFields(row.key, parsed);
+  };
+
+  const exactWinnerByKey = new Map<string, PublishedLiveDataRow>();
+  const visibleValueByKey = new Map<string, LiveDataValue>();
+  for (const key of new Set([...datedByKey.keys(), ...undatedByKey.keys()])) {
+    for (const candidate of orderedCandidates(key)) {
+      const visibleValue = visibleValueOf(candidate);
+      if (visibleValue === undefined) continue;
+      exactWinnerByKey.set(key, candidate);
+      visibleValueByKey.set(key, visibleValue);
+      break;
+    }
+  }
+
+  // La supresión ancestro/hijos va DESPUÉS de elegir ganadores válidos: una
+  // raíz completa más nueva sustituye a los hijos anteriores y un hijo más
+  // nuevo es un parche deliberado sobre una raíz anterior (materializeLiveRoot
+  // lo aplica encima). Si el ancestro no tiene ningún candidato válido, no
+  // está en el mapa y sus hijos compiten por sí mismos en vez de quedar
+  // suprimidos por un ancestro que ni siquiera se puede mostrar.
   const exactWinners = [...exactWinnerByKey.values()];
   const effectiveByKey = new Map(
     exactWinners
@@ -267,10 +329,7 @@ export function deriveEffectiveLiveDataSnapshot(
   const visibleRows: PublishedLiveDataRow[] = [];
 
   for (const row of effectiveByKey.values()) {
-    if (!financeAccess && requiresFinanceAccessForArea(row.area)) continue;
-    const parsed = parseLiveValue(row.valueJson);
-    if (parsed === undefined) continue;
-    const visibleValue = financeAccess ? parsed : redactFinancialFields(row.key, parsed);
+    const visibleValue = visibleValueByKey.get(row.key);
     if (visibleValue === undefined) continue;
 
     const protectedProvenance = !financeAccess && (
@@ -401,16 +460,23 @@ async function annotateProtectedEventHistory(rows: PublishedLiveDataRow[]) {
 
 async function readEffectivePublishedRows() {
   const db = getDb();
-  // Rank inside D1 so the five-second poll transfers at most two candidates
+  // Rank inside D1 so the five-second poll transfers a bounded candidate list
   // per key; immutable history may grow indefinitely without growing payloads.
   //
-  // The two candidates are the best dated row and the latest undated row.
-  // compareEffectiveRevision() only orders by cutoff when BOTH rows declare
-  // one, so ranking every row of a key by cutoff here (with an empty cutoff
-  // sorting last) silently discarded any newer undated correction before the
-  // JS tie-break ever saw it — Vialidad stayed at 7 % after a manual
-  // correction to 20,4 % on 18/11/2026. Partitioning by "has a date" keeps
-  // both and lets deriveEffectiveLiveDataSnapshot() decide.
+  // Fase 3 (siguiente candidato válido): up to K=5 dated rows and K=5 undated
+  // rows per key, instead of only the winner of each partition. The JS filters
+  // (retired source, Safety cutoff, protected area, corrupt JSON, redaction)
+  // can reject the winner, and with a single candidate the key vanished and
+  // the demo seed showed through. Five per partition bounds the payload at
+  // ten rows per key while covering any realistic run of invalid winners.
+  //
+  // Partitioning by "has a date" is still essential: compareEffectiveRevision()
+  // only orders by cutoff when BOTH rows declare one, so ranking every row of
+  // a key by cutoff here (with an empty cutoff sorting last) silently discarded
+  // any newer undated correction before the JS tie-break ever saw it —
+  // Vialidad stayed at 7 % after a manual correction to 20,4 % on 18/11/2026.
+  // deriveEffectiveLiveDataSnapshot() merges both lists with the usual rule
+  // and picks the first candidate that passes every filter.
   const rows = await db.all<PublishedLiveDataRow>(sql`
     WITH eligible AS (
       SELECT
@@ -441,6 +507,7 @@ async function readEffectivePublishedRows() {
         f.superseded_by_file_id AS linkedFileSupersededByFileId,
         f.area AS linkedFileArea,
         f.document_type AS linkedFileDocumentType,
+        f.detected_profiles_json AS linkedFileDetectedProfilesJson,
         ROW_NUMBER() OVER (
           PARTITION BY
             h.key,
@@ -493,9 +560,10 @@ async function readEffectivePublishedRows() {
       linkedFileDeletedAt,
       linkedFileSupersededByFileId,
       linkedFileArea,
-      linkedFileDocumentType
+      linkedFileDocumentType,
+      linkedFileDetectedProfilesJson
     FROM eligible
-    WHERE winnerRank = 1
+    WHERE winnerRank <= 5
     ORDER BY historyId DESC
   `);
   return annotateProtectedEventHistory(rows);
@@ -532,6 +600,7 @@ export async function readPublishedLiveDataRows(limit = 200) {
       linkedFileSupersededByFileId: uploadedFiles.supersededByFileId,
       linkedFileArea: uploadedFiles.area,
       linkedFileDocumentType: uploadedFiles.documentType,
+      linkedFileDetectedProfilesJson: uploadedFiles.detectedProfilesJson,
     })
     .from(liveDataHistory)
     .innerJoin(liveDataEvents, eq(liveDataHistory.eventId, liveDataEvents.id))
@@ -627,7 +696,7 @@ export function applyAccumulatingSeries(
   return snapshot;
 }
 
-export async function readEffectiveLiveData(financeAccess: boolean) {
+async function readEffectiveLiveDataUncached(financeAccess: boolean) {
   const [rows, events, seriesRows, sectionRows] = await Promise.all([
     readEffectivePublishedRows(),
     readLatestPublishedEvents(),
@@ -642,6 +711,69 @@ export async function readEffectiveLiveData(financeAccess: boolean) {
     latestEvent,
     revision: latestEvent?.id ?? 0,
   };
+}
+
+// Caché del estado vivo (optimización Cloudflare Free, 18/12/2026).
+//
+// El panel sondea cada 5 segundos y cada sondeo reconstruía el estado desde
+// todo el historial publicado (ventana sobre live_data_history + joins +
+// relectura de clasificaciones), lo que disparaba las filas leídas de D1
+// (12-17 M/día frente al límite gratuito de 5 M/día) y la CPU por petición.
+//
+// Ahora cada lectura comprueba primero un sello barato (máximos por índice
+// de eventos e historial y última actualización de expedientes): si no ha
+// cambiado nada que pueda alterar el estado, se devuelve la copia en memoria
+// del isolate. Publicar, retirar o restaurar un expediente cambia el sello,
+// así que la frescura se mantiene; el TTL es solo una red de seguridad.
+// La copia se clona al devolverla porque algunos llamantes mutan el snapshot.
+const EFFECTIVE_CACHE_TTL_MS = 60_000;
+type EffectiveSnapshot = Awaited<ReturnType<typeof readEffectiveLiveDataUncached>>;
+const effectiveCache = new Map<boolean, { stamp: string; expiresAt: number; snapshot: EffectiveSnapshot }>();
+const effectiveInFlight = new Map<boolean, Promise<EffectiveSnapshot>>();
+
+async function readLiveDataStamp(): Promise<string> {
+  const db = getDb();
+  const rows = await db.all<{ stamp: string }>(sql`
+    SELECT
+      (SELECT COALESCE(MAX(id), 0) FROM live_data_events) || ':' ||
+      (SELECT COALESCE(MAX(id), 0) FROM live_data_history) || ':' ||
+      (SELECT COALESCE(MAX(updated_at), '') FROM uploaded_files) || ':' ||
+      (SELECT COUNT(*) FROM uploaded_files WHERE deleted_at <> '' OR superseded_by_file_id <> '')
+      AS stamp
+  `);
+  return rows[0]?.stamp ?? "";
+}
+
+export async function readEffectiveLiveData(financeAccess: boolean) {
+  let stamp = "";
+  try {
+    stamp = await readLiveDataStamp();
+  } catch {
+    // Sin sello no se usa la caché: se lee como siempre.
+    return readEffectiveLiveDataUncached(financeAccess);
+  }
+  const cached = effectiveCache.get(financeAccess);
+  if (cached && cached.stamp === stamp && cached.expiresAt > Date.now()) {
+    return structuredClone(cached.snapshot);
+  }
+  const inFlightKey = financeAccess;
+  let pending = effectiveInFlight.get(inFlightKey);
+  if (!pending) {
+    pending = readEffectiveLiveDataUncached(financeAccess)
+      .then((snapshot) => {
+        effectiveCache.set(financeAccess, {
+          stamp,
+          expiresAt: Date.now() + EFFECTIVE_CACHE_TTL_MS,
+          snapshot,
+        });
+        return snapshot;
+      })
+      .finally(() => {
+        effectiveInFlight.delete(inFlightKey);
+      });
+    effectiveInFlight.set(inFlightKey, pending);
+  }
+  return structuredClone(await pending);
 }
 
 export async function readPublishedLiveDataHistory(financeAccess: boolean) {

@@ -23,8 +23,14 @@ test("un .xls se desvía a la conversión automática a .xlsx", async () => {
 });
 
 test("cada dato descartado en la publicación automática queda registrado con su motivo", async () => {
-  const ruta = await readFile("app/api/files/route.ts", "utf8");
+  const [ruta, publicacion] = await Promise.all([
+    readFile("app/api/files/route.ts", "utf8"),
+    readFile("lib/publish-live-data.ts", "utf8"),
+  ]);
   assert.match(ruta, /eventType: "datos_descartados"/);
-  assert.match(ruta, /su corte es anterior al ya publicado/);
-  assert.match(ruta, /no encaja en el contrato del dato vivo/);
+  // Contrato y corte los decide la publicación por grupos; la ruta fusiona
+  // sus rechazadas en el mismo diagnóstico sin perder el motivo real.
+  assert.match(ruta, /diagnosticoDescartadas\.push\(\.\.\.publication\.rechazadas\)/);
+  assert.match(publicacion, /su corte es anterior al ya publicado/);
+  assert.match(publicacion, /codigo: "corte_anterior"|"corte_anterior",/);
 });

@@ -9,6 +9,7 @@ import { ganttSchedules } from "./gantt-data";
 import * as fiduciary from "../app/fiduciary-statements-data";
 import * as governance from "../app/data-governance";
 import type { DashboardBootstrapData } from "./dashboard-bootstrap-types";
+import { redactQualityIssuesForNonFinance } from "./conciliaciones";
 
 const financeSourcePattern =
   /financ|fideicomiso|balance|resultado|flujo|cxp|antonely|presupuesto|desviaci[oó]n|pr[eé]stamo|ifc|comercial|ventas?|reservas?|cobranza|morosidad|desistimiento|cubicaci[oó]n|comparativ|ofertas?|compras?/i;
@@ -84,7 +85,12 @@ function juneData(financeAccess: boolean) {
     discoveredSections: june.discoveredSections,
     financialProjection: financeAccess ? june.financialProjection : [],
     financingProcesses: financeAccess ? june.financingProcesses : [],
-    juneDataQualityIssues: financeAccess ? june.juneDataQualityIssues : [],
+    // Sin permiso financiero viajan los títulos con el detalle económico
+    // redactado en el servidor: el contador de conciliaciones coincide
+    // así con la Sala operativa sin filtrar ninguna cifra.
+    juneDataQualityIssues: financeAccess
+      ? june.juneDataQualityIssues
+      : redactQualityIssuesForNonFinance(june.juneDataQualityIssues),
     juneReport: financeAccess
       ? june.juneReport
       : {
@@ -170,7 +176,7 @@ export function buildDashboardBootstrap(financeAccess: boolean): DashboardBootst
           procurementAudit: emptyShape(procurement.procurementAudit),
           procurementMonthlySchedule: [],
           procurementPackages: [],
-          procurementQualityIssues: [],
+          procurementQualityIssues: redactQualityIssuesForNonFinance(procurement.procurementQualityIssues),
           supplierComparisons: [],
           supplierContactAudit: {
             ...procurement.supplierContactAudit,
@@ -198,7 +204,7 @@ export function buildDashboardBootstrap(financeAccess: boolean): DashboardBootst
       : {
           reprogrammedFlowAudit: emptyShape(reprogrammedFlow.reprogrammedFlowAudit),
           reprogrammedFlowMonths: [],
-          reprogrammedFlowQualityIssues: [],
+          reprogrammedFlowQualityIssues: redactQualityIssuesForNonFinance(reprogrammedFlow.reprogrammedFlowQualityIssues),
           reprogrammedFlowScopes: [],
         },
     fiduciary: financeAccess

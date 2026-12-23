@@ -93,3 +93,72 @@ test("la cubicación no fija el ejecutado de la Curva S ni en un mes nuevo; los 
   assert.equal(blockedByHigherPrioritySource({ key: "buildings.22.progress", incomingSource: cubicacion, incomingCutoff: "2026-11-30", liveSource: "Cubicacion_11_Araya_Oct.xlsx", liveCutoff: "2026-10-31" }), false);
   assert.equal(blockedByHigherPrioritySource({ key: "monthlyPlan.17.actual", incomingSource: "Curva reprogramada Araya Nov.xlsx", incomingCutoff: "2026-11-30", liveSource: "Curva repogramada Araya.xlsx", liveCutoff: "2026-10-31" }), false);
 });
+
+test("la prioridad sale del tipo detectado, no del nombre (renombrado neutro)", () => {
+  // Cubicación renombrada: sigue mandando sobre el informe del mismo mes.
+  assert.equal(physicalProgressRank("documento-noviembre.xlsx", "buildings.3.progress", ["cubicacion"]), 40);
+  assert.equal(blockedByHigherPrioritySource({
+    key: "buildings.3.progress",
+    incomingSource: "documento-noviembre.pptx", incomingCutoff: "2026-11-30",
+    incomingProfiles: ["informe-ejecutivo"],
+    liveSource: "documento-octubre.xlsx", liveCutoff: "2026-11-30",
+    liveProfiles: ["cubicacion"],
+  }), true);
+  // Y la cubicación renombrada sí corrige al informe publicado con su nombre.
+  assert.equal(blockedByHigherPrioritySource({
+    key: "buildings.3.progress",
+    incomingSource: "documento-noviembre.xlsx", incomingCutoff: "2026-11-30",
+    incomingProfiles: ["cubicacion"],
+    liveSource: informe, liveCutoff: "2026-11-30",
+  }), false);
+  // El ejecutado de la curva renombrada manda (50); la cubicación renombrada
+  // sigue sin poder fijarlo, tampoco en un mes nuevo.
+  assert.equal(physicalProgressRank("documento.xlsx", "monthlyPlan.16.actual", ["curva-reprogramada"]), 50);
+  assert.equal(blockedByHigherPrioritySource({
+    key: "monthlyPlan.17.actual",
+    incomingSource: "documento.xlsx", incomingCutoff: "2026-11-30",
+    incomingProfiles: ["cubicacion"],
+    liveSource: "Curva repogramada Araya.xlsx", liveCutoff: "2026-10-31",
+  }), true);
+});
+
+test("multipropósito: cada clave lleva la prioridad de su tipo", () => {
+  // Libro cubicación + curva: el ejecutado que salió de la curva entra;
+  // el que saliera de la cubicación, no.
+  const base = {
+    key: "monthlyPlan.16.actual", incomingSource: "libro-mensual.xlsx",
+    incomingCutoff: "2026-10-31", liveSource: "Curva repogramada Araya.xlsx", liveCutoff: "2026-10-31",
+  };
+  assert.equal(blockedByHigherPrioritySource({ ...base, incomingProfiles: ["curva-reprogramada"] }), false);
+  assert.equal(blockedByHigherPrioritySource({ ...base, incomingProfiles: ["cubicacion"] }), true);
+  // Edificios desde la parte de cubicación mandan sobre el informe; desde
+  // la parte de informe, no pisan la cubicación ya publicada.
+  const edificios = {
+    key: "buildings.3.progress", incomingSource: "libro-mensual.xlsx",
+    incomingCutoff: "2026-10-31", liveSource: cubicacion, liveCutoff: "2026-10-31",
+  };
+  assert.equal(blockedByHigherPrioritySource({ ...edificios, incomingProfiles: ["informe-ejecutivo"] }), true);
+  assert.equal(blockedByHigherPrioritySource({ ...edificios, incomingProfiles: ["cubicacion"] }), false);
+});
+
+test("planificación y flujo por tipo detectado, con los rangos de siempre", () => {
+  // Maestro renombrado conserva la línea base frente al informe.
+  assert.equal(blockedByHigherPrioritySource({
+    key: "monthlyPlan.16.planned",
+    incomingSource: "documento.pptx", incomingCutoff: "2026-10-31",
+    incomingProfiles: ["informe-ejecutivo"],
+    liveSource: "documento.xlsx", liveCutoff: "2026-08-31",
+    liveProfiles: ["excel-maestro"],
+  }), true);
+  // Flujo renombrado prevalece sobre el informe del mismo corte.
+  assert.equal(blockedByHigherPrioritySource({
+    key: "reprogrammedFlowMonths.10.currentDop",
+    incomingSource: "documento.pptx", incomingCutoff: "2026-10-31",
+    incomingProfiles: ["informe-ejecutivo"],
+    liveSource: "documento.xlsx", liveCutoff: "2026-10-31",
+    liveProfiles: ["flujo-reprogramado"],
+  }), true);
+  // Sin huella guardada (histórico), el nombre sigue decidiendo.
+  assert.equal(physicalProgressRank(cubicacion, "buildings.3.progress", []), 40);
+  assert.equal(physicalProgressRank("documento.xlsx", "buildings.3.progress", []), 0);
+});

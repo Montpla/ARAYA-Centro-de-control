@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { automationRuns } from "../db/schema";
@@ -48,7 +49,7 @@ export async function runCloudflareWatchdog(options: { token?: string; fetcher?:
   let lastDispatch: Record<string, string> = {};
   let passes = 0;
   try {
-    const [previous] = await getDb().select().from(automationRuns).where(eq(automationRuns.idempotencyKey, WATCHDOG_RUN_KEY)).limit(1);
+    const [previous] = await getDb().select({ metricsJson: automationRuns.metricsJson }).from(automationRuns).where(eq(automationRuns.idempotencyKey, WATCHDOG_RUN_KEY)).limit(1);
     const metrics = JSON.parse(previous?.metricsJson ?? "{}");
     if (Array.isArray(metrics.history)) history = metrics.history;
     if (metrics.lastDispatch && typeof metrics.lastDispatch === "object") lastDispatch = metrics.lastDispatch;
@@ -65,11 +66,19 @@ export async function runCloudflareWatchdog(options: { token?: string; fetcher?:
         f.processing_stage AS processingStage, f.created_at AS createdAt, f.updated_at AS updatedAt,
         f.derived_from_file_id AS derivedFromFileId, f.automation_kind AS automationKind,
         f.superseded_at AS supersededAt, f.publication_revision AS publicationRevision,
-        EXISTS (SELECT 1 FROM file_activity a WHERE a.file_id = f.id AND a.event_type = 'verificacion_carga') AS verified
+        CASE WHEN f.superseded_at = '' AND f.processing_stage NOT IN ('recibido', 'extraccion_en_curso')
+          THEN EXISTS (SELECT 1 FROM file_activity a WHERE a.file_id = f.id AND a.event_type = 'verificacion_carga')
+          ELSE 0 END AS verified
       FROM uploaded_files f
-      WHERE f.deleted_at = '' AND f.created_at >= datetime('now', '-3 days')
+      WHERE f.deleted_at = '' AND f.created_at >= datetime('now', '-50 hours')
     `);
-    sweeps = pendingSweeps(files.map((file) => ({ ...file, verified: Boolean(file.verified) })), now.getTime());
+    // Las vars del Worker deciden si la cola durable ya cubre el rescate de
+        // un tipo (Fase 5): con COLA_DURABLE apagado no cambia nada.
+        sweeps = pendingSweeps(
+          files.map((file) => ({ ...file, verified: Boolean(file.verified) })),
+          now.getTime(),
+          env as unknown as Record<string, unknown>,
+        );
     due = dueSweeps(sweeps, lastDispatch, now.getTime());
     if (!sweeps.length) {
       summary = "Sin trabajo pendiente.";

@@ -61,6 +61,15 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
 - `lib/document-profiles.ts` — **ficha de cada tipo de archivo recurrente**: cómo se
   reconoce y qué datos puede escribir. Un archivo no publica nada fuera de su ficha.
   Al añadir un lector o un dato nuevo a un tipo con ficha, amplía la ficha y su prueba.
+- `lib/document-fingerprint.ts` — **huella de contenido** (Fase 3): qué tipos trae un
+  documento por sus anclas, no por su nombre. La señal fuerte decide ficha, prioridad
+  y lectores fijos; el nombre es el fallback. Dudas abiertas en
+  `docs/fase3-reglas-por-confirmar.md`.
+- `lib/subida-directa.ts`, `lib/subida-directa-run.ts`,
+  `app/api/files/direct-upload/` — **subida directa a R2** (Fase 4): URL firmada
+  SigV4, confirmación verificada antes de crear el expediente y barrido de
+  huérfanos. Tras el interruptor `SUBIDA_DIRECTA_R2` (apagado por defecto) y
+  sin credenciales S3 todavía; pasos manuales en `docs/subida-directa-r2.md`.
 - `lib/fixed-office-readers.ts`, `lib/executive-report.ts` — **lector fijo del Informe
   Ejecutivo** (.pptx, sin IA, en la misma subida): bloques reconocidos por el título de la
   lámina y autocomprobación con las cifras que el informe repite. Mapa del documento en
@@ -72,6 +81,13 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
 - `lib/cloudflare-watchdog.ts`, `lib/cloudflare-watchdog-run.ts`, `worker/index.ts` —
   **vigilante de cargas**: tarea programada de Cloudflare cada 15 minutos que pide a GitHub
   los barridos de seguridad cuando hay algo atascado, sin depender de sus cron.
+  Desde la Fase 5, con la cola durable encendida para un tipo deja de pedir el
+  barrido «subidas» para ese tipo (el rescate es del outbox).
+- `lib/cola-durable.ts`, `lib/cola-durable-run.ts` — **cola durable** (Fase 2):
+  outbox en D1 con lease/backoff y salida automática de contraste/observado,
+  tras `COLA_DURABLE` (apagado). `docs/operacion.md` es la guía de la pila de
+  fases 0-5: inventario de automatización, orden de fusión, encendido y
+  reversión; consúltala antes de retirar vigilantes o workflows.
 - `lib/accumulating-series.ts`, `lib/accumulating-sections.ts` — datos que se suman
   (una fila por semana; secciones del mismo nombre) en vez de sustituirse.
 - `lib/monthly-plan.ts` — Curva S; `applyProvisionalActual` estima el avance del mes
@@ -146,8 +162,13 @@ horas.
 
 GitHub: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DEPLOY_VERIFY_EMAIL`,
 `DEPLOY_VERIFY_PIN` (cuenta del dueño para leer producción desde los workflows),
-`CLAUDE_CODE_OAUTH_TOKEN`. Worker: `GITHUB_ACTIONS_TOKEN` (para lanzar workflows),
-`OPENAI_API_KEY`, claves VAPID de las notificaciones.
+`CLAUDE_CODE_OAUTH_TOKEN`, `AUTOMERGE_TOKEN`. Worker: `GITHUB_ACTIONS_TOKEN`
+(para lanzar workflows), `OPENAI_API_KEY`, claves VAPID de las notificaciones,
+`COLA_INTERNA_TOKEN` para la cola durable cuando se active (aún sin crear;
+ver `docs/cola-durable.md`) y, para la subida directa
+de la Fase 4 cuando se active, `R2_S3_ACCESS_KEY_ID`,
+`R2_S3_SECRET_ACCESS_KEY` y `R2_ACCOUNT_ID` (aún sin crear; ver
+`docs/subida-directa-r2.md`).
 
 ## Decisiones del negocio vigentes
 

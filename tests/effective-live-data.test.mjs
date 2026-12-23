@@ -7,6 +7,7 @@ import ts from "typescript";
 import * as demoData from "../app/demo-data.ts";
 import * as liveData from "../lib/live-data.ts";
 import * as urbanismDisciplines from "../lib/urbanism-disciplines.ts";
+import { LIVE_DATA_SCHEMA } from "../lib/live-data-schema.ts";
 
 async function loadSpatialIdentityResolver() {
   const source = await readFile(new URL("../lib/spatial-identity-upsert.ts", import.meta.url), "utf8");
@@ -49,12 +50,14 @@ async function loadCore() {
   const schemaStub = new Proxy({}, { get: () => ({}) });
   const accumulatingSeries = await import("../lib/accumulating-series.ts");
   const narrativeScope = await import("../lib/narrative-update-scope.ts");
+  const documentFingerprint = await import("../lib/document-fingerprint.ts");
   const accumulatingSections = await import("../lib/accumulating-sections.ts");
   const require = (specifier) => {
     if (specifier === "./accumulating-sections") return accumulatingSections;
     if (specifier === "./live-data") return liveData;
     if (specifier === "./accumulating-series") return accumulatingSeries;
     if (specifier === "./narrative-update-scope") return narrativeScope;
+    if (specifier === "./document-fingerprint.ts") return documentFingerprint;
     if (specifier === "drizzle-orm") return { desc: (value) => value, eq: () => ({}), sql: () => ({}) };
     if (specifier === "../db") return { getDb: () => { throw new Error("DB not used in core test"); } };
     if (specifier === "../db/schema") return schemaStub;
@@ -182,7 +185,7 @@ async function loadContractCore() {
   };
   const require = (specifier) => {
     if (specifier === "server-only") return {};
-    if (specifier === "./gantt-data") return ganttData;
+    if (specifier === "./live-data-schema") return { LIVE_DATA_SCHEMA };
     if (specifier === "./dashboard-bootstrap") {
       return { buildDashboardBootstrap: () => bootstrap };
     }
@@ -557,7 +560,15 @@ test("central redactor inspects source records and notes plus issue detail", () 
   const publicSources = liveData.redactFinancialFields("dataSources", sources);
   const publicIssues = liveData.redactFinancialFields("juneDataQualityIssues", issues);
   assert.deepEqual(JSON.parse(JSON.stringify(publicSources)), [sources[2]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(publicIssues)), [issues[1]]);
+  // Las conciliaciones conservan el título (para que el contador coincida
+  // con la Sala operativa) y pierden el detalle económico.
+  assert.deepEqual(JSON.parse(JSON.stringify(publicIssues)), [
+    {
+      title: "Conciliacion",
+      detail: "La incidencia está registrada. El detalle económico requiere permiso de Finanzas.",
+    },
+    issues[1],
+  ]);
 });
 
 test("a newer complete root invalidates an older child override", async () => {
@@ -822,10 +833,10 @@ test("central publication contract rejects invalid manual or reviewed domain val
   const { validateLiveDataContract } = await loadContractCore();
   assert.equal(validateLiveDataContract("projectSnapshot.overallProgress", "50").valid, true);
   assert.equal(validateLiveDataContract("projectSnapshot.overallProgress", "101").valid, false);
-  assert.equal(validateLiveDataContract("projectSnapshot.cutoff", '"2026-08-11"').valid, true);
-  assert.equal(validateLiveDataContract("projectSnapshot.cutoff", '"11/08/2026"').valid, false);
-  assert.equal(validateLiveDataContract("projectSnapshot.cutoff", '"2026-02-31"').valid, false);
-  assert.equal(validateLiveDataContract("projectSnapshot.status", '"inventado"').valid, false);
+  assert.equal(validateLiveDataContract("projectSnapshot.declaredCutoff", '"2026-08-11"').valid, true);
+  assert.equal(validateLiveDataContract("projectSnapshot.declaredCutoff", '"11/08/2026"').valid, false);
+  assert.equal(validateLiveDataContract("projectSnapshot.declaredCutoff", '"2026-02-31"').valid, false);
+  assert.equal(validateLiveDataContract("buildings.0.units.0.status", '"inventado"').valid, false);
   assert.equal(validateLiveDataContract("monthlyPlan.0.actual", "100").valid, true);
   assert.equal(validateLiveDataContract("monthlyPlan.0.actual", "100.01").valid, false);
   assert.equal(validateLiveDataContract("apartments.9.progress", "30").valid, false);
@@ -839,7 +850,8 @@ test("central publication contract rejects invalid manual or reviewed domain val
     readFile(new URL("../app/api/live-data/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/files/review/route.ts", import.meta.url), "utf8"),
   ]);
-  assert.match(publisher, /assertLiveDataContracts\(input\.normalized, currentLiveData\.values\)/);
+  assert.match(publisher, /particionarPublicacion\(\{/);
+  assert.match(publisher, /validateLiveDataContract\(update\.key, update\.valueJson, workingValues\)/);
   assert.match(manualRoute, /publishLiveDataUpdates\(/);
   assert.match(reviewRoute, /publishLiveDataUpdates\(/);
 });
@@ -1030,7 +1042,7 @@ test("controlled live append supports repeated buildings, apartments and urbanis
   const afterDelete = { ...values };
   delete afterDelete["buildings.2"];
   assert.equal(validateLiveDataContract("buildings.4", JSON.stringify(building(5)), afterDelete).valid, false);
-  assert.equal(validateLiveDataContract("buildings.2", JSON.stringify(building(3)), afterDelete).valid, false);
+  assert.equal(validateLiveDataContract("buildings.2", JSON.stringify(building(3)), afterDelete).valid, false, JSON.stringify(validateLiveDataContract("buildings.2", JSON.stringify(building(3)), afterDelete)));
   // Restore is a lifecycle recomputation of the original stable key, not a new
   // publication allowed to reuse its reserved slot.
   afterDelete["buildings.2"] = building(3);
@@ -1220,7 +1232,7 @@ test("la consulta de D1 no descarta una corrección sin corte posterior a la gan
       change_count INTEGER, message TEXT, status TEXT, actor_name TEXT, created_at TEXT);
     CREATE TABLE live_data_history (id INTEGER PRIMARY KEY, event_id INTEGER, key TEXT, value_json TEXT, value_type TEXT,
       area TEXT, source_file_id TEXT, source_name TEXT, source_currency TEXT, cutoff TEXT, actor_email TEXT, actor_name TEXT, created_at TEXT);
-    CREATE TABLE uploaded_files (id TEXT PRIMARY KEY, deleted_at TEXT, superseded_by_file_id TEXT, area TEXT, document_type TEXT);
+    CREATE TABLE uploaded_files (id TEXT PRIMARY KEY, deleted_at TEXT, superseded_by_file_id TEXT, area TEXT, document_type TEXT, detected_profiles_json TEXT);
   `);
   const event = db.prepare("INSERT INTO live_data_events VALUES (?, '', ?, 'urbanismo', ?, 1, '', 'published', '', '')");
   const history = db.prepare("INSERT INTO live_data_history VALUES (?, ?, 'urbanismReportAreas.6.progress', ?, 'number', 'urbanismo', '', ?, 'DOP', ?, '', '', '')");
@@ -1232,7 +1244,9 @@ test("la consulta de D1 no descarta una corrección sin corte posterior a la gan
   history.run(3, 117, "20.4", "Actualización manual", "");
 
   const rows = db.prepare(query).all().map((fila) => ({ ...fila }));
-  assert.deepEqual(rows.map((fila) => fila.eventId).sort(), [114, 117], "la mejor fechada y la última sin corte");
+  // Fase 3: vuelven hasta 5 candidatos por partición (fechada/sin corte),
+  // no sólo el ganador de cada una, para poder pasar al siguiente válido.
+  assert.deepEqual(rows.map((fila) => fila.eventId).sort(), [111, 114, 117], "candidatas fechadas y la sin corte");
 
   const { deriveEffectiveLiveDataSnapshot } = await loadCore();
   const snapshot = deriveEffectiveLiveDataSnapshot(rows, true);
@@ -1266,7 +1280,7 @@ test("el plan reprogramado de la Curva S se publica mes a mes como campo opciona
   assert.equal(
     validateLiveDataContract("monthlyPlan", JSON.stringify([
       { month: "jun 26", planned: 21.24, actual: 18.23 },
-      { month: "ago 26", planned: 40.78, actual: null, reprogrammed: 39.8 },
+      { month: "jul 26", planned: 40.78, actual: null, reprogrammed: 39.8 },
     ])).valid,
     true,
     "también en una publicación del array entero",
@@ -1336,4 +1350,112 @@ test("un reporte de Seguridad no fija el corte de la obra aunque su semana sea p
   const informe = row({ historyId: 111, eventId: 111, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-10-31"), cutoff: "2026-10-31", eventCutoff: "2026-10-31", area: "planificacion", sourceName: "Informe_Ejecutivo_ARAYA_Octubre_Definitivo_v5.pptx" });
   const seguridad = row({ historyId: 144, eventId: 144, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-11-28"), cutoff: "2026-11-28", eventCutoff: "2026-11-28", area: "seguridad", sourceName: "ARAYA - Reporte Semanal de Indicadores de Seguridad - Semana No.4  23-11-2026  al  28-11-2026 (comprimido).pdf" });
   assert.equal(deriveEffectiveLiveDataSnapshot([informe, seguridad], true).values["projectSnapshot.declaredCutoff"], "2026-10-31");
+});
+
+test("siguiente candidato válido: JSON corrupto del ganador no deja la semilla", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const anterior = row({ historyId: 1, eventId: 1, valueJson: "10", cutoff: "2026-09-30", eventCutoff: "2026-09-30" });
+  const ganadorCorrupto = row({ historyId: 2, eventId: 2, valueJson: "{corrupto", cutoff: "2026-10-31", eventCutoff: "2026-10-31" });
+  const snapshot = deriveEffectiveLiveDataSnapshot([ganadorCorrupto, anterior], true);
+  assert.equal(snapshot.values[anterior.key], 10);
+  assert.equal(snapshot.points.find((point) => point.key === anterior.key).revision, 1);
+});
+
+test("siguiente candidato válido: ganador excluido por corte deja paso al anterior", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  // Un reporte de Seguridad no fija el corte de la obra aunque su semana sea
+  // posterior; antes la clave desaparecía si sólo llegaba el ganador.
+  const informe = row({ historyId: 111, eventId: 111, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-10-31"), cutoff: "2026-10-31", eventCutoff: "2026-10-31", area: "planificacion", sourceName: "Informe_Ejecutivo_ARAYA_Octubre_Definitivo_v5.pptx" });
+  const seguridad = row({ historyId: 144, eventId: 144, key: "projectSnapshot.declaredCutoff", valueJson: JSON.stringify("2026-11-28"), cutoff: "2026-11-28", eventCutoff: "2026-11-28", area: "seguridad", sourceName: "Reporte Semanal de Seguridad.pdf" });
+  assert.equal(deriveEffectiveLiveDataSnapshot([seguridad, informe], true).values["projectSnapshot.declaredCutoff"], "2026-10-31");
+});
+
+test("siguiente candidato válido: área protegida/redacción para el lector sin Finanzas", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const anterior = row({ historyId: 1, eventId: 1, valueJson: "10", area: "obra", cutoff: "2026-09-30", eventCutoff: "2026-09-30" });
+  const ganadorFinanzas = row({ historyId: 2, eventId: 2, valueJson: "20", area: "finanzas", eventArea: "finanzas", cutoff: "2026-10-31", eventCutoff: "2026-10-31" });
+  // Sin acceso a Finanzas gana el anterior visible, no desaparece la clave.
+  assert.equal(deriveEffectiveLiveDataSnapshot([ganadorFinanzas, anterior], false).values[anterior.key], 10);
+  // Con acceso sigue ganando el de Finanzas: el filtro es por lector.
+  assert.equal(deriveEffectiveLiveDataSnapshot([ganadorFinanzas, anterior], true).values[anterior.key], 20);
+});
+
+test("siguiente candidato válido: fuente retirada del ganador deja paso al anterior", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const anterior = row({ historyId: 1, eventId: 1, valueJson: "10", cutoff: "2026-09-30", eventCutoff: "2026-09-30" });
+  const retirado = row({
+    historyId: 2, eventId: 2, valueJson: "20", cutoff: "2026-10-31", eventCutoff: "2026-10-31",
+    sourceFileId: "file-1", linkedFileId: "file-1", linkedFileDeletedAt: "2026-12-01T00:00:00.000Z",
+    linkedFileSupersededByFileId: "",
+  });
+  assert.equal(deriveEffectiveLiveDataSnapshot([retirado, anterior], true).values[anterior.key], 10);
+});
+
+test("ancestro inválido: el hijo revive en vez de quedar suprimido", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const hijo = row({ historyId: 9, eventId: 9, key: "projectSnapshot.overallProgress", valueJson: "18", cutoff: "2026-09-30", eventCutoff: "2026-09-30" });
+  const raizCorrupta = row({ historyId: 10, eventId: 10, key: "projectSnapshot", valueJson: "{corrupto", cutoff: "2026-10-31", eventCutoff: "2026-10-31" });
+  const snapshot = deriveEffectiveLiveDataSnapshot([raizCorrupta, hijo], true);
+  assert.equal(snapshot.values["projectSnapshot.overallProgress"], 18);
+  assert.equal(
+    liveData.materializeLiveRoot("projectSnapshot", { overallProgress: 0 }, snapshot.values).overallProgress,
+    18,
+  );
+  // Y si la raíz tiene un candidato válido anterior, el hijo más nuevo sigue
+  // siendo un parche sobre ella (la supresión va tras elegir válidos).
+  const raizValidaAnterior = row({ historyId: 8, eventId: 8, key: "projectSnapshot", valueJson: JSON.stringify({ overallProgress: 12, status: "en curso" }), cutoff: "2026-08-31", eventCutoff: "2026-08-31" });
+  const conRaiz = deriveEffectiveLiveDataSnapshot([raizCorrupta, hijo, raizValidaAnterior], true);
+  const materialized = liveData.materializeLiveRoot("projectSnapshot", {}, conRaiz.values);
+  assert.equal(materialized.overallProgress, 18);
+  assert.equal(materialized.status, "en curso");
+});
+
+test("ningún candidato válido: la clave queda ausente y manda la semilla", async () => {
+  const { deriveEffectiveLiveDataSnapshot } = await loadCore();
+  const corrupto1 = row({ historyId: 1, eventId: 1, key: "projectSnapshot", valueJson: "{corrupto", cutoff: "2026-09-30", eventCutoff: "2026-09-30" });
+  const corrupto2 = row({ historyId: 2, eventId: 2, key: "projectSnapshot", valueJson: "no-json", cutoff: "2026-10-31", eventCutoff: "2026-10-31" });
+  const snapshot = deriveEffectiveLiveDataSnapshot([corrupto1, corrupto2], true);
+  assert.equal(snapshot.values.projectSnapshot, undefined);
+  assert.deepEqual(
+    liveData.materializeLiveRoot("projectSnapshot", { overallProgress: 5 }, snapshot.values),
+    { overallProgress: 5 },
+  );
+});
+
+test("la consulta de D1 devuelve hasta 5 candidatos por partición y clave", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const source = await readFile(new URL("../lib/effective-live-data.ts", import.meta.url), "utf8");
+  assert.match(source, /WHERE winnerRank <= 5/);
+  const query = source.match(/async function readEffectivePublishedRows\(\)[\s\S]*?sql`([\s\S]*?)`\);/)[1];
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE live_data_events (id INTEGER PRIMARY KEY, source_file_id TEXT, source_name TEXT, area TEXT, cutoff TEXT,
+      change_count INTEGER, message TEXT, status TEXT, actor_name TEXT, created_at TEXT);
+    CREATE TABLE live_data_history (id INTEGER PRIMARY KEY, event_id INTEGER, key TEXT, value_json TEXT, value_type TEXT,
+      area TEXT, source_file_id TEXT, source_name TEXT, source_currency TEXT, cutoff TEXT, actor_email TEXT, actor_name TEXT, created_at TEXT);
+    CREATE TABLE uploaded_files (id TEXT PRIMARY KEY, deleted_at TEXT, superseded_by_file_id TEXT, area TEXT, document_type TEXT, detected_profiles_json TEXT);
+  `);
+  const event = db.prepare("INSERT INTO live_data_events VALUES (?, '', 'Fuente', 'obra', ?, 1, '', 'published', '', '')");
+  const history = db.prepare("INSERT INTO live_data_history VALUES (?, ?, 'projectSnapshot.overallProgress', ?, 'number', 'obra', '', 'Fuente', 'DOP', ?, '', '', '')");
+  // 7 fechadas (cortes crecientes) y 7 sin corte: vuelven 5 + 5, las mejores
+  // de cada partición, no sólo las dos ganadoras.
+  for (let i = 1; i <= 7; i += 1) {
+    const cutoff = `2026-0${i}-28`;
+    event.run(i, cutoff);
+    history.run(i, i, String(i), cutoff);
+  }
+  for (let i = 8; i <= 14; i += 1) {
+    event.run(i, "");
+    history.run(i, i, String(i), "");
+  }
+  const rows = db.prepare(query).all().map((fila) => ({ ...fila }));
+  assert.equal(rows.length, 10);
+  assert.deepEqual(
+    rows.filter((fila) => fila.cutoff).map((fila) => fila.eventId).sort((a, b) => a - b),
+    [3, 4, 5, 6, 7],
+  );
+  assert.deepEqual(
+    rows.filter((fila) => !fila.cutoff).map((fila) => fila.eventId).sort((a, b) => a - b),
+    [10, 11, 12, 13, 14],
+  );
 });

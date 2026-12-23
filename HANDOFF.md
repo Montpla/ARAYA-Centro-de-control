@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 05/12/2026
+Actualizado: 18/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -8,6 +8,162 @@ Zona horaria del usuario: Europe/Madrid
 > sección, que es el estado canónico vigente y **sustituye a todas las
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
+
+## Optimización para el plan gratuito de Cloudflare (18/12/2026)
+
+Motivo: Workers Paid cobra 5 $/mes; el uso medido era 12-17 M filas
+leídas/día en D1 (límite gratuito: 5 M/día) y CPU media de 43-46 ms por
+petición (límite gratuito: 10 ms/invocación). Causa raíz: el panel sondea
+cada 5 s y cada sondeo reconstruía el estado vivo desde todo el historial
+publicado; además los barridos del cron escaneaban tablas sin índice útil.
+
+Cambios: caché en memoria del estado vivo con sello de revisión
+(`lib/effective-live-data.ts`, se invalida al publicar/retirar/restaurar),
+migración aditiva `0036_indices_cloudflare_free` (índices para barrido de
+atascados, drenado del outbox, limpieza de subidas y vigilante; aplicar con
+`migrate-d1.yml` tras fusionar, el código no depende de ella), consultas del
+cron acotadas (vencidos en SQL, columnas necesarias, `json_extract`, ventana
+del vigilante de 50 h) y sin reenvío a Queues de trabajos ya existentes.
+
+No cancelar Workers Paid hasta comprobar en el panel de Cloudflare, durante
+al menos 3-4 días con uso normal del panel, que las filas leídas de D1 quedan
+por debajo de 5 M/día con margen y que la CPU por invocación baja de forma
+sostenida. La ingesta de archivos y el SSR pueden seguir superando 10 ms en
+invocaciones concretas: si eso se confirma, el plan gratuito no es viable
+sin mover ese trabajo fuera del Worker. Renovación del plan: 12/01/2027.
+
+## Auditoría de datos completa, bloques 1-6 (13/12/2026, integrada para fusionar y desplegar)
+
+Bloque 1 frescura honesta (etiquetas calculadas, cinta con antigüedad,
+avisos de KPI desactualizado, agente avisa si responde de base
+integrada), bloques 4-6 valores únicos/validaciones/KPI disponible
+«no disponible» con motivo, y bloques 2-3 abajo. Integrado desde los
+PR #339, #340 y #341 en una sola rama para resolver conflictos de
+panel; esos PR quedan sustituidos por el PR integrado.
+
+## Auditoría de datos, bloques 2 y 3: fecha de fin y conciliaciones (13/12/2026)
+
+**Fecha de fin (bloque 2).** Resumen/Planificación mostraban fin
+previsto 06/07/2027 con «+3 días» frente a la base 31/05/2027 (en
+realidad +36 días naturales); Cronología y el paquete «Remates y
+limpieza» daban 07/06/2027 «+7 días». Causa: tres copias sin relación
+—la fecha viva del plan de Project, un número de días guardado a mano
+y la foto de la base integrada de julio de 2026—. Ahora
+`lib/project-finish.ts` es el único sitio que resuelve la fecha: la
+desviación se calcula siempre desde base y prevista, y Cronología y el
+paquete final («Remates y limpieza», que cierra el cronograma) se
+derivan de la fecha viva.
+**Duda que queda documentada, sin inventar:** con el código y la base
+integrada no se puede decidir si el fin real es 07/06/2027 o
+06/07/2027; parece transposición día/mes, pero consta más abajo que en
+producción (19/11/2026) el fin previsto ya era 06/07/2027, lo que
+encaja con un plan posterior que retrasa el fin un mes. Manda la fecha
+viva del MPP; si la oficina confirma otra, basta subir el MPP correcto
+y todas las pantallas seguirán a la misma fecha.
+
+**Conciliaciones unificadas (bloque 3).** Antes cada pantalla contaba
+un subconjunto: Resumen 10, Finanzas 13, Sala operativa 23
+observaciones junto a «discrepancias 0 / por validar 0» (archivos), y
+Centro de datos 23 sin lista junto a bandeja con 0 archivos
+observados. Ahora `lib/conciliaciones.ts` compone la única lista
+(junio + compras + flujo reprogramado + fiduciaria; sin permiso
+financiero, sin fiduciaria y con el detalle económico redactado) y la
+leen Resumen, Finanzas, Sala operativa, Centro de datos, informe y
+Agente IA, con las listas materializadas en vivo en servidor. Los
+contadores de archivos se rotulan como archivos. Ninguna conciliación
+se resolvió de fondo: siguen visibles para decisión humana. La
+auditoría nocturna ya crea incidencia por descuadres financieros
+«warning» (antes filtraba sólo «blocked» y no creaba ninguna), como
+severidad media y con la corrida en «observada» si hay incidencias.
+
+## Plan de arreglo por fases: desplegado y encendido (13/12/2026, noche)
+
+El plan de arreglo del 13/12/2026 se fusionó y desplegó en producción
+el mismo día con aprobación del dueño: PR #330, #331, #336
+(aprovisionamiento), #332, #333, #334 y #335, y encendido en #337
+(cola durable primero sólo `csv`, después todos los tipos) más
+`SUBIDA_DIRECTA_R2=1`. Migraciones D1 0031-0035 aplicadas en
+producción y contraste histórico protegido (`auto_publish=0`).
+Estado en producción: `COLA_DURABLE=1`, `COLA_DURABLE_TIPOS=""`
+(todos los tipos, conversiones pesadas excluidas) y
+`SUBIDA_DIRECTA_R2=1`, con binding de Queues `araya-archivos` +
+DLQ declarado. Apagar cualquier interruptor vuelve al circuito
+anterior. Pendiente de observar con la primera subida real del
+dueño; staging sigue apagado. Esta sección es la memoria
+común para Claude Code y Muse: si continúas el trabajo, parte de aquí
+y de `docs/operacion.md` (inventario, orden de fusión, encendido y
+reversión). Fusionar en `main` despliega producción automáticamente:
+hace falta aprobación expresa del dueño, fase a fase, y prueba previa
+en staging. Migraciones antes que el código que las usa, con
+`migrate-d1.yml`, una a una (ojo: hoy sólo aplica a producción; la
+entrada `entorno` para staging quedó preparada pero no pudo subirse
+por la integración de GitHub —403 al tocar workflows— y hay que
+aplicarla con credenciales git o migrar staging con wrangler a mano;
+detalle en `docs/operacion.md`):
+`0031` outbox, `0032` auto_publish, `0033` perfiles, `0034` corte
+explícito, `0035` subida directa. Todas aditivas; no se deshacen.
+
+| Fase | PR | Rama | Interruptor / estado |
+| --- | --- | --- | --- |
+| 0 registro de errores | #330 | `fase0-muse-registro-errores` | `[araya-error]` saneado + métricas por estado; sólo observa |
+| 1 panel honesto | #331 | `fase1-muse-panel-honesto` | ETag tras aplicar, cinta según estado, raíces in situ |
+| 2 cola durable | #332 | `fase2-muse-cola-durable` | `COLA_DURABLE=1`, todos los tipos en prod.; staging apagado |
+| 3 contenido/esquema | #333 | `fase3-muse-contenido-esquema` | Huella de contenido; reglas por confirmar abajo |
+| 4 subida directa a R2 | #334 | `fase4-muse-subida-directa` | `SUBIDA_DIRECTA_R2=1` en prod.; staging apagado |
+| 5 limpieza | #335 | `fase5-muse-limpieza` | Inventario y retiradas seguras; ver `docs/operacion.md` |
+
+**Fase 5 (limpieza), qué cambió:** inventario completo de vigilantes,
+crons, disparos fire-and-forget, arreglo automático y workflows en
+`docs/operacion.md`. Retiradas sólo correcciones puntuales ya
+aplicadas y manuales (36 → 31 workflows, un commit reversible por
+pieza). El barrido «subidas» del vigilante se apaga solo, tipo a tipo,
+al encender la cola; el barrido de atascados de la Fase 2 ahora respeta
+`COLA_DURABLE_TIPOS` y excluye conversiones pesadas (antes encolaba
+cualquier tipo al encender). El fallo del reparto de notificaciones
+queda en `[araya-error]`. Todo lo demás se queda con motivo y paso de
+retirada posterior en la guía: con la cola apagada, retirar el
+vigilante, el cron de reintento diferido o el arreglo automático de
+Claude dejaría hueco o es decisión del dueño (palancas documentadas,
+ninguna tocada).
+
+**Pasos manuales pendientes (Cloudflare, no consta que existan):**
+crear colas `araya-archivos`/`-dlq` y `araya-archivos-staging`/`-dlq`,
+secreto `COLA_INTERNA_TOKEN` por entorno y declarar producer/consumer
+en los wrangler (detalle en `docs/cola-durable.md`); token R2 Object
+Read & Write acotado a cada bucket, secretos `R2_S3_ACCESS_KEY_ID`,
+`R2_S3_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID` y CORS del bucket con el
+origen del panel (detalle en `docs/subida-directa-r2.md`). Sin eso, la
+cola no procesa y la subida directa responde «sin configurar»: no
+fingir que están activos.
+
+**Antes de encender la cola:** revisar los contrastes históricos.
+`0032` pone `auto_publish=1` por defecto también en expedientes que
+esperaban revisión manual deliberada; el barrido publicaría los sin
+discreancias del tipo que se encienda. Revisar por tipo antes de
+ampliar `COLA_DURABLE_TIPOS` (staging primero, `csv` primero).
+
+**Fase 3, reglas por confirmar por el dueño** (detalle y opciones en
+`docs/fase3-reglas-por-confirmar.md`, se mantiene el comportamiento
+actual donde era dudoso): rango del Excel maestro en el avance físico;
+si «Plan operativo» es siempre el maestro; fallback por extensión
+`.xml`/`.pptx`; Informe Ejecutivo en PDF frente a `.pptx`; ancla y
+ficha del Excel de avance; bloques sueltos en una presentación;
+prioridad del complemento de IA sin etiqueta; tipo no reconocido
+publicando con aviso; y semana del nombre distinta en Seguridad.
+
+**Fase 4 (subida directa a R2), estado:** código completo tras el
+interruptor `SUBIDA_DIRECTA_R2: "0"` en producción y staging. El panel
+huella el archivo en streaming, pide una URL firmada (SigV4 con WebCrypto;
+clave `direct-uploads/<id>/…`, tipo/tamaño/huella atados, 30 minutos),
+sube directo a R2 y confirma; el servidor verifica el objeto real
+(existencia, tamaño, content-type, magic bytes, SHA-256) antes de crear el
+expediente en «recibido» y encolar/disparar su procesado por el circuito de
+siempre. Sesión en D1 (`direct_upload_sessions`, migración `0035`
+aditiva), confirmación de un solo uso y solo para quien la pidió, límites
+por tipo con mensaje claro (PDF/DWG 200 MB, MPP 100 MB, resto 50/25 MB) y
+barrido en el cron de 15 minutos que borra subidas caducadas sin confirmar.
+Si la vía directa no está disponible, el panel sigue con la subida
+habitual.
 
 ## Plan «cargas sin intervención» y avance provisional (04/12/2026, noche)
 

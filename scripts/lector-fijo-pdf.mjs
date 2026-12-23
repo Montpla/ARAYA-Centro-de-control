@@ -2,12 +2,14 @@
 // Lector fijo de PDF: saca con pdf.js las posiciones del texto de un PDF ya
 // subido y lo reprocesa con ellas, para que el Worker lo lea con su lector
 // fijo (sin IA) y dé siempre el mismo resultado. Hoy lo usa el reporte
-// semanal de Seguridad (lib/safety-weekly-report.ts); el tipo de archivo se
-// decide con su ficha (lib/document-profiles.ts).
+// semanal de Seguridad (lib/safety-weekly-report.ts).
 //
-// Lo lanza verificar-carga.yml en cada carga, antes de verificar. Con
-// SOLO_COMPROBAR=1 sólo dice si el archivo tiene lector fijo (para no instalar
-// dependencias cuando no hace falta).
+// Fase 3: el tipo se decide por el CONTENIDO (el título que el propio
+// reporte imprime), no por el nombre: un reporte renombrado a neutro se lee
+// igual con su lector fijo, y un PDF que no es el reporte se deja tal como
+// se leyó. Con SOLO_COMPROBAR=1 sólo dice si puede tener lector fijo (es un
+// PDF: para no instalar dependencias cuando no hace falta); la decisión de
+// verdad se toma tras descargar y mirar el texto.
 
 import { appendFileSync } from "node:fs";
 
@@ -44,17 +46,16 @@ const archivo = /^[0-9a-f-]{36}$/i.test(FILE_ID)
       const coincidencias = vigentes.filter((file) => String(file.originalName ?? "").toLowerCase().includes(FILE_ID.toLowerCase()));
       return coincidencias.length === 1 ? coincidencias[0] : undefined;
     })();
-const { documentProfileFor } = await import("../lib/document-profiles.ts");
-const { hasFixedPdfReader } = await import("../lib/fixed-pdf-readers.ts");
-const ficha = archivo ? documentProfileFor(archivo.originalName) : null;
-const aplica = Boolean(archivo && hasFixedPdfReader(archivo.originalName, String(archivo.extension)));
-salida("aplica", aplica ? "1" : "0");
-if (!aplica) {
-  console.log("Este archivo no tiene lector fijo de PDF; se verifica tal como se leyó.");
+const esPdf = Boolean(archivo && String(archivo.extension).toLowerCase() === "pdf");
+salida("aplica", esPdf ? "1" : "0");
+if (!esPdf) {
+  console.log("Este archivo no es un PDF; no tiene lector fijo y se verifica tal como se leyó.");
   process.exit(0);
 }
-console.log(`Lector fijo «${ficha.label}»: ${archivo.originalName} (${archivo.id})`);
-if (SOLO_COMPROBAR) process.exit(0);
+if (SOLO_COMPROBAR) {
+  console.log(`PDF: se comprobará por contenido si es el reporte semanal de Seguridad (${archivo.originalName}).`);
+  process.exit(0);
+}
 FILE_ID = archivo.id;
 
 // Espera a que termine la primera lectura: el reproceso no puede solaparse.
@@ -99,6 +100,14 @@ if (!trozos) {
   console.error("✖ El PDF no contiene texto (es una imagen); el lector fijo no puede leerlo.");
   process.exit(1);
 }
+// Decisión por contenido: sin el título del reporte no es Seguridad,
+// se llame como se llame, y se verifica tal como se leyó al subirlo.
+const { hasWeeklySafetyReportTitle } = await import("../lib/safety-weekly-report.ts");
+if (!hasWeeklySafetyReportTitle(paginas)) {
+  console.log(`«${archivo.originalName}» no es el reporte semanal de Seguridad (sin su título); se verifica tal como se leyó.`);
+  process.exit(0);
+}
+console.log(`Lector fijo «Reporte semanal de Seguridad»: ${archivo.originalName} (${archivo.id})`);
 
 const form = new FormData();
 form.set("file", new File([bytes], archivo.originalName, { type: archivo.mimeType || "application/pdf" }));

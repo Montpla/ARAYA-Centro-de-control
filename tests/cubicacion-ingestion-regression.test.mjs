@@ -83,7 +83,7 @@ test("un rechazo determinista tras una extracción de IA no se reintenta tres ve
   // scheduleBackgroundUploadProcessing lee ese campo para no reproducir todo
   // el handler (con su posible llamada a OpenAI ya pagada) cuando el fallo
   // es determinista y va a repetirse igual.
-  assert.match(filesRoute, /const retryWorthy = error instanceof Error && \/SQLITE_BUSY/);
+  assert.match(filesRoute, /const retryWorthy = error instanceof Error && \/CONFLICT:\|cambió durante la extracción\|SQLITE_BUSY/);
   assert.match(filesRoute, /outcome: "observed",\s*\n\s*retryWorthy,/);
   assert.match(filesRoute, /const terminal = observed && payload\.receipt\?\.retryWorthy !== true;/);
   assert.match(filesRoute, /if \(response\.ok && \(!observed \|\| terminal\)\)/);

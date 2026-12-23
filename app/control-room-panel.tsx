@@ -201,7 +201,7 @@ const tabLabels: Array<{ id: ControlTab; label: string }> = [
   { id: "quality", label: "Calidad y cobertura" },
   { id: "spatial", label: "Plano operativo" },
   { id: "planning", label: "Planificación" },
-  { id: "reconciliations", label: "Observaciones" },
+  { id: "reconciliations", label: "Conciliaciones" },
   { id: "reports", label: "Informes" },
   { id: "actions", label: "Acciones" },
   { id: "aiUsage", label: "Uso de IA" },
@@ -398,9 +398,9 @@ export function ControlRoomPanel({
           <small>{snapshot.spatial.apartments} apartamentos vinculados</small>
         </button>
         <button type="button" onClick={() => setTab("reconciliations")}>
-          <span>Observaciones de conciliación</span>
+          <span>Conciliaciones abiertas</span>
           <strong>{snapshot.reconciliationSummary.total}</strong>
-          <small>{snapshot.reconciliationSummary.critical} críticas</small>
+          <small>{snapshot.reconciliationSummary.critical} críticas · la misma lista que Resumen, Finanzas y Centro de datos</small>
         </button>
         <button type="button" onClick={() => setTab("actions")}>
           <span>Acciones activas</span>
@@ -427,9 +427,9 @@ export function ControlRoomPanel({
       {tab === "quality" && (
         <div className="control-room-body">
           <div className="control-room-metrics">
-            <article><span>Por validar</span><strong>{snapshot.documents.pending}</strong><small>Requieren decisión humana</small></article>
-            <article><span>Propuestas pendientes</span><strong>{snapshot.documents.pendingProposals}</strong><small>Sin publicar</small></article>
-            <article><span>Discrepancias</span><strong>{snapshot.documents.discrepancies}</strong><small>Valor vigente frente a propuesto</small></article>
+            <article><span>Archivos por validar</span><strong>{snapshot.documents.pending}</strong><small>Expedientes que requieren decisión humana; no son conciliaciones</small></article>
+            <article><span>Propuestas pendientes</span><strong>{snapshot.documents.pendingProposals}</strong><small>Datos de archivos sin publicar</small></article>
+            <article><span>Discrepancias documentales</span><strong>{snapshot.documents.discrepancies}</strong><small>Valor vigente frente a propuesto en archivos; las conciliaciones entre fuentes van en su pestaña</small></article>
             <article><span>Puntos vivos</span><strong>{snapshot.live.pointCount}</strong><small>Actualización cada 5 segundos</small></article>
           </div>
           <div className="control-room-table">
@@ -485,7 +485,7 @@ export function ControlRoomPanel({
           <div className="control-room-callout warning">
             <div>
               <span>CONTROL DE PLAZO</span>
-              <h3>Previsión: {snapshot.planning.forecastDeviationDays} días frente a línea base</h3>
+              <h3>Previsión: {snapshot.planning.forecastDeviationDays >= 0 ? "+" : ""}{snapshot.planning.forecastDeviationDays} días frente a línea base</h3>
               <p>
                 Línea base {snapshot.planning.baselineFinish} · previsión {snapshot.planning.forecastFinish}. El KPI plan y la serie de la Curva S se conservan como referencias distintas.
               </p>

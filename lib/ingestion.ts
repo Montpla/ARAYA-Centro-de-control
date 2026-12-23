@@ -3,6 +3,7 @@ import { buildingCodeFromTaskName, extractProjectXmlUpdates, isProjectXml } from
 import { readXlsxSheets, readZipEntries, rowsToRecords } from "./xlsx-reader";
 import { urbanismDisciplineInText, urbanismDisciplineLabel, findUrbanismDisciplineIndex } from "./urbanism-disciplines";
 import { readGanttHtml } from "./gantt-html";
+import { mergeDetectedProfiles, type DetectedProfile } from "./document-fingerprint.ts";
 import { readOfficeTables, readPptxSlideShapes } from "./ooxml-tables";
 import { CURVA_S_MONTH_COUNT, curvaSUpdates, readPptxCurvaS } from "./pptx-curva-s";
 import { findBuildingProgress, findFiduciaryBalanceSheet, readPdfText } from "./pdf-text";
@@ -13,10 +14,17 @@ import {
   type PhaseProgress,
 } from "./progress-model";
 
+/** De dónde sale el corte del expediente; se persiste en `cutoff_source`. */
+export type CutoffSource = "declarado" | "contenido" | "nombre" | "descripcion" | "sin_corte";
+
 export type DocumentAnalysis = {
   documentType: string;
   documentTypeLabel: string;
   detectedPeriod: string;
+  /** Procedencia provisional del corte (antes de leer el contenido). */
+  cutoffSource: CutoffSource;
+  /** Motivo visible si el corte declarado no vale o no hay corte. */
+  cutoffReason: string;
   extractionMode: string;
   extractionModeLabel: string;
   confidence: number;
@@ -35,7 +43,24 @@ type StructuredExtraction = {
    * no genero ningun dato vivo para ellos.
    */
   expectedBuildingCodes?: string[];
+  // Tipos reconocidos por el contenido (Fase 3, lib/document-fingerprint.ts):
+  // deciden ficha y prioridad cuando la señal es fuerte, aunque el nombre
+  // del archivo sea neutro o sugiera otro tipo.
+  detectedProfiles?: DetectedProfile[];
 };
+
+// Etiqueta una lectura con el tipo que sus anclas delatan: el perfil va en
+// la extracción y cada dato lleva su detectedProfileId, para que en un
+// archivo multipropósito cada clave tenga la prioridad de su tipo y no la
+// del nombre del archivo.
+function conPerfil(result: StructuredExtraction, profile: DetectedProfile): StructuredExtraction {
+  return {
+    ...result,
+    updates: result.updates.map((update) =>
+      update.detectedProfileId ? update : { ...update, detectedProfileId: profile.id }),
+    detectedProfiles: mergeDetectedProfiles(result.detectedProfiles, [profile]),
+  };
+}
 
 export type ArchiveAiDocument = {
   bytes: ArrayBuffer;
@@ -168,28 +193,141 @@ function normalize(value: string) {
 }
 
 /**
- * Periodo (corte) de un documento: el declarado por quien lo sube o, si no,
- * el que se lee en el NOMBRE del archivo; la descripción sólo se mira cuando
- * el nombre no trae fecha.
+ * Periodo (corte) de un documento, con precedencia explícita:
+ * declarado > contenido > nombre > descripción > sin_corte.
  *
- * Antes se leía todo junto y una fecha ISO ganaba a cualquier otra. El
- * conversor de .mpp escribe en la descripción la fecha de conversión
- * ("con MPXJ (2026-11-18)"), así que los Project de urbanismo y de edificios
- * de "CORTE 30-10-2026" quedaron registrados con corte 18/11, el día de la
- * carga, y cada dato posterior de octubre parecía más antiguo que ellos.
+ * Antes el declarado se guardaba tal cual («30/06/2026», el ejemplo del
+ * formulario) y el ranking de lectura efectiva sólo entiende ISO, así que un
+ * corte declarado en formato español contaba como «sin corte» y competía por
+ * orden de publicación. Y sin fecha en ningún sitio la ruta sustituía el
+ * corte por el día de la carga: un dato de octubre subido en diciembre ganaba
+ * como si fuera de diciembre. Ahora el declarado se normaliza a ISO, el
+ * contenido que los lectores fechan (portada del informe, fin de semana de
+ * Seguridad, ejecutados de la Curva S, columna de corte de costos, Gantt,
+ * CSV/JSON, IA) manda sobre el nombre, y sin fecha el corte es "" con motivo
+ * de revisión, nunca hoy.
+ *
+ * El nombre sigue mandando sobre la descripción: el conversor de .mpp escribe
+ * en la descripción la fecha de conversión ("con MPXJ (2026-11-18)"), así que
+ * los Project de "CORTE 30-10-2026" quedaron registrados con corte 18/11, el
+ * día de la carga, y cada dato posterior de octubre parecía más antiguo.
  *
  * En un rango ("Semana No.3 19-10-2026 al 24-10-2026") el corte es la fecha
  * final, no la de inicio; y "CORTE dd-mm-aaaa" manda sobre cualquier otra.
  */
 export function detectPeriod(value: string, declaredCutoff: string, description = "", now = new Date()) {
-  if (declaredCutoff.trim()) return declaredCutoff.trim().slice(0, 40);
-  return periodFromText(value, now) || periodFromText(description, now);
+  return resolveDocumentCutoff({ fileName: value, declaredCutoff, description, now }).cutoff;
+}
+
+export type ResolvedCutoff = {
+  cutoff: string;
+  source: CutoffSource;
+  declaredInvalid: boolean;
+  /** Motivo visible para la revisión; "" cuando el corte es limpio. */
+  reason: string;
+};
+
+/**
+ * Normaliza un corte escrito por una persona o por un lector a ISO
+ * («aaaa-mm-dd» o «aaaa-mm» si sólo trae mes y año). Acepta dd/mm/aaaa,
+ * dd-mm-aaaa, dd.mm.aaaa, aaaa-mm-dd, «30 de junio de 2026», «junio 2026» y
+ * «06/2026». Devuelve "" si no es una fecha real: «31/02/2026» no vale.
+ */
+export function normalizeCutoffValue(value: string, now = new Date()): string {
+  const raw = String(value ?? "").trim().slice(0, 40);
+  if (!raw) return "";
+  const normalized = normalize(raw);
+  const longForm = normalized.match(
+    /^(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+de\s+(20\d{2})$/,
+  );
+  if (longForm) return isoDay(longForm[3], monthNumbers[longForm[2]], longForm[1]) ?? "";
+  const monthOfYear = normalized.match(
+    /^(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?:\s+de)?\s+(20\d{2})$/,
+  );
+  if (monthOfYear) return `${monthOfYear[2]}-${monthNumbers[monthOfYear[1]]}`;
+  const numericMonthYear = normalized.match(/^(0?[1-9]|1[0-2])[./-](20\d{2})$/);
+  if (numericMonthYear) return `${numericMonthYear[2]}-${numericMonthYear[1].padStart(2, "0")}`;
+  const shortYear = normalized.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2})$/);
+  if (shortYear) return isoDay(`20${shortYear[3]}`, shortYear[2], shortYear[1]) ?? "";
+  return periodFromText(raw, now);
+}
+
+/** El declarado tal como lo escribió quien sube: vacío, válido o inválido. */
+export function normalizeDeclaredCutoff(value: string, now = new Date()) {
+  const raw = String(value ?? "").trim().slice(0, 40);
+  if (!raw) return { cutoff: "", invalid: false };
+  const cutoff = normalizeCutoffValue(raw, now);
+  return { cutoff, invalid: !cutoff };
+}
+
+/**
+ * Corte del expediente con su procedencia. `contentCutoffs` son los cortes que
+ * traen los datos extraídos; `provisionalCutoff` es el que la ruta pasó a los
+ * lectores como `defaults.cutoff` (declarado/nombre/descripción), y se excluye
+ * de la moda porque un dato estampado con él no prueba que el contenido lo
+ * fechara: si el contenido coincide con el provisional, el valor es el mismo
+ * y la procedencia queda en nombre/descripción, sin impacto en el ranking.
+ *
+ * Del contenido se toma la MODA (el corte que el documento repite en sus
+ * datos), con desempate al mayor. El mayor a secas dejaría que una fila
+ * suelta con fecha futura —un mes de previsión, la semana siguiente— arrastrara
+ * el expediente entero; la moda es el corte del documento y el desempate al
+ * mayor resuelve series donde cada fila trae su fecha.
+ */
+export function resolveDocumentCutoff(input: {
+  declaredCutoff?: string;
+  fileName?: string;
+  description?: string;
+  contentCutoffs?: Iterable<string>;
+  provisionalCutoff?: string;
+  now?: Date;
+}): ResolvedCutoff {
+  const now = input.now ?? new Date();
+  const declared = normalizeDeclaredCutoff(input.declaredCutoff ?? "", now);
+  const invalidReason = declared.invalid
+    ? `El corte declarado «${String(input.declaredCutoff ?? "").trim().slice(0, 40)}» no es una fecha válida ` +
+      "(usa dd/mm/aaaa, dd-mm-aaaa, aaaa-mm-dd o mes y año); no se ha usado."
+    : "";
+  if (declared.cutoff) {
+    return { cutoff: declared.cutoff, source: "declarado", declaredInvalid: false, reason: "" };
+  }
+  const counts = new Map<string, number>();
+  for (const candidate of input.contentCutoffs ?? []) {
+    const cutoff = normalizeCutoffValue(String(candidate ?? ""), now);
+    if (!cutoff || cutoff === input.provisionalCutoff) continue;
+    counts.set(cutoff, (counts.get(cutoff) ?? 0) + 1);
+  }
+  if (counts.size) {
+    const rankable = (cutoff: string) => (cutoff.length === 7 ? `${cutoff}-01` : cutoff);
+    const cutoff = [...counts.entries()].sort((left, right) =>
+      right[1] - left[1] || rankable(right[0]).localeCompare(rankable(left[0])))[0][0];
+    return { cutoff, source: "contenido", declaredInvalid: declared.invalid, reason: invalidReason };
+  }
+  const fromName = periodFromText(input.fileName ?? "", now);
+  if (fromName) {
+    return { cutoff: fromName, source: "nombre", declaredInvalid: declared.invalid, reason: invalidReason };
+  }
+  const fromDescription = periodFromText(input.description ?? "", now);
+  if (fromDescription) {
+    return { cutoff: fromDescription, source: "descripcion", declaredInvalid: declared.invalid, reason: invalidReason };
+  }
+  return {
+    cutoff: "",
+    source: "sin_corte",
+    declaredInvalid: declared.invalid,
+    reason: [invalidReason, "No se ha identificado un periodo o fecha de corte."]
+      .filter(Boolean)
+      .join(" "),
+  };
 }
 
 function isoDay(year: string, month: string, day: string) {
   const m = Number(month);
   const d = Number(day);
-  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(d) || d < 1 || d > 31) return null;
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(d) || d < 1) return null;
+  // Fecha real del calendario: «31/02/2026» no es un corte.
+  const lastDay = new Date(Date.UTC(Number(year), m, 0)).getUTCDate();
+  if (d > lastDay) return null;
   return `${year}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
@@ -306,11 +444,20 @@ export function analyzeDocument(input: {
         input.extension === "mpp" ? { id: "cronograma", label: "Cronograma y planificación" } :
           { id: "documento_general", label: "Documento general" };
   const selected = best && best.matches > 0 ? best : fallbackType;
-  const detectedPeriod = detectPeriod(input.fileName, input.declaredCutoff ?? "", input.description ?? "");
+  // Corte provisional: todavía no se ha leído el contenido, así que aquí sólo
+  // compiten declarado > nombre > descripción. Tras la extracción la ruta
+  // vuelve a resolver con los cortes de los datos (contenido manda sobre el
+  // nombre) y persiste el resultado con su procedencia.
+  const provisionalCutoff = resolveDocumentCutoff({
+    declaredCutoff: input.declaredCutoff ?? "",
+    fileName: input.fileName,
+    description: input.description ?? "",
+  });
+  const detectedPeriod = provisionalCutoff.cutoff;
   const mode = extractionMode(input.extension);
   const reviewReasons: string[] = [];
   if (input.classificationConfidence < 0.75) reviewReasons.push("El área sugerida necesita confirmación.");
-  if (!detectedPeriod) reviewReasons.push("No se ha identificado un periodo o fecha de corte.");
+  if (provisionalCutoff.reason) reviewReasons.push(provisionalCutoff.reason);
   // Finanzas no implica revisión por sí sola: el contrato vivo decide dato a
   // dato. Solo una contradicción, una moneda ambigua o una clave incompatible
   // debe llegar al validador humano.
@@ -328,6 +475,8 @@ export function analyzeDocument(input: {
     documentType: selected.id,
     documentTypeLabel: selected.label,
     detectedPeriod,
+    cutoffSource: provisionalCutoff.source,
+    cutoffReason: provisionalCutoff.reason,
     extractionMode: mode.id,
     extractionModeLabel: mode.label,
     confidence,
@@ -399,7 +548,7 @@ type ExtractionDefaults = {
 function normalizeUpdate(
   candidate: Record<string, unknown>,
   defaults: { area: string; cutoff: string; sourceCurrency: "DOP" | "USD"; sourceName: string },
-) {
+): { warning?: string; update?: LiveDataUpdate } {
   const key = String(candidate.key ?? candidate.clave ?? candidate.campo ?? "").trim();
   if (!isLiveDataKey(key)) return { warning: `La clave ${key || "(vacía)"} no pertenece al modelo vivo de ARAYA.` };
   const rawValue = candidate.value ?? candidate.valor ?? candidate.dato;
@@ -411,12 +560,20 @@ function normalizeUpdate(
   // control de arriba. Para publicar una cadena vacía a propósito hay que
   // escribir "" de forma explícita, que JSON.parse sí distingue.
   if (typeof rawValue === "string" && !rawValue.trim()) return {};
+  // El corte de la fila es contenido: se normaliza a ISO («30/06/2026» en un
+  // CSV contaba como sin corte en el ranking). Si no es una fecha real se
+  // avisa y se usa el corte provisional del documento, nunca el día de carga.
+  const rawCutoff = String(candidate.cutoff ?? candidate.corte ?? "").trim().slice(0, 40);
+  const contentCutoff = rawCutoff ? normalizeCutoffValue(rawCutoff) : "";
   return {
+    ...(rawCutoff && !contentCutoff
+      ? { warning: `El corte «${rawCutoff}» de ${key} no es una fecha válida; se usa el corte del documento.` }
+      : {}),
     update: {
       key,
       value: parseValue(rawValue),
       area: String(candidate.area ?? defaults.area).slice(0, 80),
-      cutoff: String(candidate.cutoff ?? candidate.corte ?? defaults.cutoff).slice(0, 40),
+      cutoff: contentCutoff || normalizeCutoffValue(defaults.cutoff),
       sourceCurrency: String(candidate.sourceCurrency ?? candidate.moneda ?? defaults.sourceCurrency).toUpperCase() === "USD" ? "USD" as const : "DOP" as const,
       sourceName: defaults.sourceName,
     } satisfies LiveDataUpdate,
@@ -639,11 +796,11 @@ function extractCurvaSMonthlyProgress(
   if (fueraDeCalendario) {
     warnings.push(`${fueraDeCalendario} columna(s) de fecha fuera del calendario de la Curva S se ignoraron.`);
   }
-  return {
+  return conPerfil({
     updates,
     summary: `Curva S actualizada: ${meses} meses de plan operativo y ejecutado real leídos del Excel maestro.`,
     warnings,
-  };
+  }, { id: "excel-maestro", strength: "fuerte", evidence: "filas «Plan operativo» y «Ejecutado real» con fechas mensuales" });
 }
 
 /** Curva reprogramada con edificios, urbanismo y conjunto ponderado. */
@@ -667,7 +824,7 @@ export function extractReprogrammedCurve(
     }),
   ).find((entries) => entries.length >= 2);
   if (!dates) return null;
-  const invalid = (reason: string): StructuredExtraction => ({ updates: [], summary: "Curva reprogramada identificada, pendiente de corrección.", warnings: [reason] });
+  const invalid = (reason: string): StructuredExtraction => conPerfil({ updates: [], summary: "Curva reprogramada identificada, pendiente de corrección.", warnings: [reason] }, { id: "curva-reprogramada", strength: "fuerte", evidence: "fila «Reprogramada» con Edificios, Urbanismo y Conjunto ponderados" });
   if (dates.some((entry, index) => entry.index < 0 || entry.index >= CURVA_S_MONTH_COUNT || (index > 0 && entry.index <= dates[index - 1].index))) {
     return invalid("La curva reprogramada contiene meses repetidos, desordenados o ajenos al calendario del panel.");
   }
@@ -742,11 +899,11 @@ export function extractReprogrammedCurve(
       updates.push({ key: "projectSnapshot.overallProgress", value: executed, ...base, cutoff: executedCutoff });
     }
   }
-  return {
+  return conPerfil({
     updates,
     summary: `Curva reprogramada: ${dates.length} meses de edificios, urbanismo y conjunto ponderado${original ? ", con la serie original del documento" : ""}.${executed !== null ? ` Ejecutado real del conjunto en ${month}: ${executed} %, que fija el avance de la Curva S; edificios, oficios y urbanismo siguen la cubicación.` : " Sin bloque de ejecutados legible: el avance real no cambia."}`,
     warnings: [],
-  };
+  }, { id: "curva-reprogramada", strength: "fuerte", evidence: "fila «Reprogramada» con Edificios, Urbanismo y Conjunto y pesos que suman 100" });
 }
 
 /**
@@ -811,12 +968,12 @@ function extractSheetProgress(
 
   if (!updates.length) return null;
   if (descartadas) warnings.push(`${descartadas} filas no nombran un edificio reconocible y se han dejado fuera.`);
-  return {
+  return conPerfil({
     updates,
     summary: `${updates.length} edificios actualizados desde la tabla de la hoja de cálculo.`,
     warnings,
     expectedBuildingCodes: updates.map((update) => update.key.split(".")[1]),
-  };
+  }, { id: "avance-edificios", strength: "debil", evidence: "tabla con cabeceras de edificio y avance" });
 }
 
 function normalizarCabecera(valor: string) {
@@ -966,12 +1123,12 @@ function extractMatrixProgress(
   const buildingCodes = [...new Set(
     updates.map((update) => update.key.match(/^buildings\.([^.]+)\./)?.[1]).filter(Boolean) as string[],
   )];
-  return {
+  return conPerfil({
     updates,
     summary: `${buildingCodes.length} edificios y sus fases actualizados desde la tabla de avance por disciplina.`,
     warnings,
     expectedBuildingCodes: buildingCodes,
-  };
+  }, { id: "avance-edificios", strength: "debil", evidence: "matriz edificio × oficio" });
 }
 
 /**
@@ -1089,21 +1246,21 @@ function extractCubicacionCoverProgress(
   // El total se guarda en el mes de la cubicación como referencia: con él se
   // estima el avance provisional de un mes cuyo Excel de la curva aún no ha
   // llegado (applyProvisionalActual en lib/monthly-plan.ts). Sin periodo
-  // propio (el corte es el día de carga) no se sabe a qué mes pertenece.
+  // propio (corte vacío: ya no se sustituye por el día de carga) no se sabe a
+  // qué mes pertenece y no se guarda.
   if (overallProgress !== null) {
-    const cutoffMatch = /^(\d{4})-(\d{2})/.exec(defaults.cutoff ?? "");
-    const isUploadDay = defaults.cutoff === new Date().toISOString().slice(0, 10);
+    const cutoffMatch = /^(\d{4})-(\d{2})/.exec(normalizeCutoffValue(defaults.cutoff ?? ""));
     const monthIndex = cutoffMatch ? (Number(cutoffMatch[1]) - 2025) * 12 + (Number(cutoffMatch[2]) - 6) : -1;
-    if (!isUploadDay && monthIndex >= 0 && monthIndex < CURVA_S_MONTH_COUNT) {
+    if (monthIndex >= 0 && monthIndex < CURVA_S_MONTH_COUNT) {
       updates.push({ key: `monthlyPlan.${monthIndex}.cubicacionProgress`, value: Math.round(overallProgress * 100) / 100, ...baseUpdate });
     }
   }
-  return {
+  return conPerfil({
     updates,
     summary: `${buildingCodes.length} edificios y urbanismo actualizados desde la caratula de la cubicacion.${overallNote}`,
     warnings: [],
     expectedBuildingCodes: [...new Set(buildingCodes)],
-  };
+  }, { id: "cubicacion", strength: "fuerte", evidence: "carátula con Capítulo, Monto y Actual acumulado" });
 }
 
 // El propio encabezado de la sección, en mayúsculas, ES el oficio: no hay
@@ -1251,11 +1408,11 @@ export function extractCubicacionDisciplineProgress(
     const declared = (chapterAccumulated / chapterBudget) * 100;
     if (Math.abs(read - declared) > CUBICACION_SELF_CHECK_POINTS) {
       const detalle = `la suma de los oficios da ${read.toFixed(2)} % de avance de edificios y el propio Excel dice ${declared.toFixed(2)} %`;
-      return {
+      return conPerfil({
         updates: [],
         summary: `Autocomprobación fallida en los oficios de la cubicación: ${detalle}; no se publican hasta que cuadren.`,
         warnings: [`Autocomprobación fallida: ${detalle}.`],
-      };
+      }, { id: "cubicacion", strength: "fuerte", evidence: "detalle de partidas (Nº partida, descripción, total y monto)" });
     }
   }
 
@@ -1307,11 +1464,11 @@ export function extractCubicacionDisciplineProgress(
   }
   if (!updates.length && !warnings.length) return null;
 
-  return {
+  return conPerfil({
     updates,
     summary: `${updates.filter((update) => update.key.startsWith("constructionDisciplines.")).length} oficio(s) de construcción actualizados desde el detalle de partidas de la cubicación; ${updates.filter((update) => update.key.startsWith("buildings.")).length} edificios con desglose propio.`,
     warnings,
-  };
+  }, { id: "cubicacion", strength: "fuerte", evidence: "detalle de partidas (Nº partida, descripción, total y monto)" });
 }
 
 /** Capítulos del urbanismo: cociente acumulado, sin usar el % del periodo. */
@@ -1371,7 +1528,7 @@ export function extractCubicacionUrbanismProgress(
     const spatial = id === "vialidad" ? "urban-roads" : id === "paisajismo" ? "urban-landscape" : null;
     if (spatial) updates.push({ key: `urbanismAreas.${spatial}.progress`, value: progress, ...base });
   }
-  return updates.length ? { updates, warnings, summary: `${seen.size} capítulos de urbanismo actualizados desde la cubicación.` } : null;
+  return updates.length ? conPerfil({ updates, warnings, summary: `${seen.size} capítulos de urbanismo actualizados desde la cubicación.` }, { id: "cubicacion", strength: "fuerte", evidence: "detalle de partidas de urbanismo (Nº partida y columnas de monto)" }) : null;
 }
 
 /**
@@ -1435,7 +1592,7 @@ function extractCubicacionMontoResumen(
     { label, montoDop: Math.round(monto * 100) / 100, cutoff: defaults.cutoff },
   ];
 
-  return {
+  return conPerfil({
     updates: [{
       key: "cubicacionCaratula",
       value: lista,
@@ -1455,7 +1612,7 @@ function extractCubicacionMontoResumen(
     }],
     summary: `Monto certificado de ${label} añadido a la carátula de cubicaciones.`,
     warnings: [],
-  };
+  }, { id: "cubicacion", strength: "fuerte", evidence: "«Cubicación Nro.» y «Monto Cubicación» en la carátula" });
 }
 
 // El primer dígito antes del primer guión del código de partida es el
@@ -1488,6 +1645,7 @@ function extractCostByCategoryProgress(
   let headerIndex = -1;
   let cumulativeColumn = "";
   let periodColumn = "";
+  let contentCutoff = "";
   let allDateColumns = new Set<string>();
 
   for (let index = 0; index < Math.min(filas.length, 30); index += 1) {
@@ -1513,6 +1671,12 @@ function extractCostByCategoryProgress(
     cortes.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
     const ultimoCorte = cortes[cortes.length - 1];
     cumulativeColumn = ultimoCorte.columna;
+    // La columna «Corte <mes> <año>» fecha el contenido: sus datos llevan ese
+    // corte (fin de mes), no el provisional del nombre ni el día de carga.
+    const corteYear = Number(ultimoCorte.monthKey.slice(0, 4));
+    const corteMonth = Number(ultimoCorte.monthKey.slice(4, 6));
+    const lastDay = new Date(Date.UTC(corteYear, corteMonth, 0)).getUTCDate();
+    contentCutoff = `${corteYear}-${String(corteMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
     periodColumn = periodos.find((p) => p.monthKey === ultimoCorte.monthKey)?.columna ?? "";
     // Un corte anterior descartado (aquí, "Corte Julio") sigue siendo una
     // columna de fecha: si no se excluye también, una fila donde el mes en
@@ -1560,7 +1724,7 @@ function extractCostByCategoryProgress(
 
   const baseUpdate = {
     area: "finanzas",
-    cutoff: defaults.cutoff,
+    cutoff: contentCutoff || normalizeCutoffValue(defaults.cutoff),
     sourceCurrency: defaults.sourceCurrency,
     sourceName: defaults.sourceName,
   } as const;
@@ -1576,7 +1740,7 @@ function extractCostByCategoryProgress(
 
   return {
     updates,
-    summary: `Costos agrupados en ${cumulativeByBucket.size} categoría(s) desde el desglose por partida presupuestaria.`,
+    summary: `Costos agrupados en ${cumulativeByBucket.size} categoría(s) desde el desglose por partida presupuestaria, con corte ${baseUpdate.cutoff || "sin fecha"} de su columna de corte.`,
     warnings: [],
   };
 }
@@ -1632,7 +1796,7 @@ function extractScopedBuildingProgress(
   }
   if (progress === null || progress < 0 || progress > 100) return null;
 
-  return {
+  return conPerfil({
     updates: codes.map((code) => ({
       key: `buildings.${code}.progress`,
       value: progress,
@@ -1644,7 +1808,7 @@ function extractScopedBuildingProgress(
     summary: `${codes.length} edificios actualizados desde el avance fisico explicito de la cubicacion.`,
     warnings: [],
     expectedBuildingCodes: codes,
-  };
+  }, { id: "cubicacion", strength: "debil", evidence: "alcance de edificios declarado con avance físico explícito" });
 }
 
 // La línea temporal del flujo reprogramado, en el mismo orden que
@@ -1813,11 +1977,17 @@ export function extractReprogrammedFlowUpdates(
         for (const [field, value] of [["cutoff", sourceCutoff], ["workbookSheetCount", hojas.length], ["originalTotalDop", total.projectBudgetDop], ["reprogrammedTotalDop", Number(total.actualToCutoffDop) + Number(total.remainingForecastDop)], ["totalCheckDifferenceDop", Number(total.actualToCutoffDop) + Number(total.remainingForecastDop) - Number(total.projectBudgetDop)], ["actualPeriodDop", total.actualPeriodDop], ["actualToCutoffDop", total.actualToCutoffDop], ["remainingForecastDop", total.remainingForecastDop]] as Array<[string, LiveDataValue]>) updates.push({ key: `reprogrammedFlowAudit.${field}`, value, ...base });
       }
     }
-    return {
+    return conPerfil({
       updates,
       summary: `${meses} meses reales y ${forecastMonths} meses de previsión del flujo reprogramado actualizados desde el Excel de finanzas. Los anticipos acumulados conservan su alcance y no se añaden al gasto mensual.`,
       warnings: [],
-    };
+    }, {
+      id: "flujo-reprogramado",
+      strength: "fuerte",
+      evidence: forecastMonths || updates.some((update) => update.key === "reprogrammedFlowScopes")
+        ? "cabecera Mes con columnas real de Urbanismo, Edificios y Total, y hojas de alcance"
+        : "cabecera Mes con columnas real de Urbanismo, Edificios y Total",
+    });
   }
   return null;
 }
@@ -2176,14 +2346,23 @@ export async function extractStructuredUpdates(
   },
 ): Promise<StructuredExtraction> {
   if (extension === "html" || extension === "htm") {
+    const html = new TextDecoder("utf-8").decode(bytes);
+    // La huella es el propio bloque de datos: si está, es un Gantt aunque su
+    // contenido no cuadre y no se publique nada de él.
+    const hayBloqueGantt = /<script\b[^>]*\bid\s*=\s*(["'])gantt-data\1/i.test(html);
+    const perfilGantt: DetectedProfile = { id: "gantt-html", strength: "fuerte", evidence: "bloque script#gantt-data" };
     try {
-      const result = readGanttHtml(new TextDecoder("utf-8").decode(bytes), defaults.sourceName);
-      return result ? {
+      const result = readGanttHtml(html, defaults.sourceName);
+      return result ? conPerfil({
         updates: [{ key: `ganttSchedules.${result.kind}`, value: result.schedule, area: defaults.area, cutoff: result.schedule.cutoff, sourceName: defaults.sourceName, sourceCurrency: defaults.sourceCurrency }],
         summary: `${result.schedule.tasks.length} tareas del ${result.schedule.title} incorporadas con corte ${result.schedule.cutoff}. Su avance se conserva con el alcance del cronograma.`, warnings: [],
-      } : { updates: [], summary: "HTML archivado sin bloque Gantt reconocido.", warnings: ["No se encontró un bloque de datos Gantt compatible."] };
+      }, perfilGantt) : { updates: [], summary: "HTML archivado sin bloque Gantt reconocido.", warnings: ["No se encontró un bloque de datos Gantt compatible."] };
     } catch {
-      return { updates: [], summary: "El Gantt no se publica parcialmente.", warnings: ["El bloque Gantt contiene una estructura, fecha o porcentaje no válido."] };
+      return {
+        updates: [], summary: "El Gantt no se publica parcialmente.",
+        warnings: ["El bloque Gantt contiene una estructura, fecha o porcentaje no válido."],
+        ...(hayBloqueGantt ? { detectedProfiles: [perfilGantt] } : {}),
+      };
     }
   }
   if (!["csv", "json", "xml", "xlsx", "docx", "pptx", "zip", "pdf"].includes(extension)) {
@@ -2214,6 +2393,22 @@ export async function extractStructuredUpdates(
       };
     }
 
+    // Huella del PDF por su texto: el reporte semanal de Seguridad y el
+    // Informe Ejecutivo se delatan por su título (y el periodo, en
+    // Seguridad), aunque el archivo se haya renombrado a neutro. El lector
+    // fijo de Seguridad sigue necesitando las posiciones de pdf.js; la
+    // huella hace que la carga lo pida igual (ver app/api/files/route.ts).
+    const textoPlano = lectura.text.replace(/\s+/g, " ");
+    const perfilesPdf: DetectedProfile[] = [
+      ...(/reporte\s+semanal\s+de\s+indicadores/i.test(textoPlano) &&
+        /\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{4}\s+al\s+\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{4}/.test(textoPlano)
+        ? [{ id: "seguridad-semanal", strength: "fuerte" as const, evidence: "título «Reporte semanal de indicadores» y periodo en el texto" }]
+        : []),
+      ...(/informe\s+ejecutivo/i.test(textoPlano) &&
+        (/resumen\s+ejecutivo/i.test(textoPlano) || /avance\s+f[ií]sico\s+del\s+conjunto/i.test(textoPlano))
+        ? [{ id: "informe-ejecutivo", strength: "fuerte" as const, evidence: "texto «Informe Ejecutivo» con resumen ejecutivo en el PDF" }]
+        : []),
+    ];
     const compromisos = extractIfcCommitments(lectura.text, defaults);
     const balanceFiduciario = findFiduciaryBalanceSheet(lectura.text);
     const corteFiduciario = balanceFiduciario?.cutoff || defaults.cutoff;
@@ -2239,6 +2434,7 @@ export async function extractStructuredUpdates(
       if (compromisos.length || datosFiduciarios.length) {
         const grupos = compromisos[0]?.value;
         return {
+          detectedProfiles: perfilesPdf,
           updates: [...datosFiduciarios, ...compromisos],
           summary: [
             datosFiduciarios.length ? `Balance fiduciario al ${corteFiduciario} leído y cuadrado con ${datosFiduciarios.length} datos vivos.` : "",
@@ -2253,10 +2449,12 @@ export async function extractStructuredUpdates(
           ? "Se leyó el texto del PDF, sin avances por edificio reconocibles."
           : "No se pudo extraer texto de este PDF.",
         warnings: [],
+        detectedProfiles: perfilesPdf,
       };
     }
 
     return {
+      detectedProfiles: perfilesPdf,
       updates: [
         ...datosFiduciarios,
         ...filas.map((fila) => ({
@@ -2322,6 +2520,7 @@ export async function extractStructuredUpdates(
     });
 
     const avisos: string[] = [];
+    let perfilesZip: DetectedProfile[] = [];
     for (const entrada of ordenadas) {
       const interna = entrada.name.slice(entrada.name.lastIndexOf(".") + 1).toLowerCase();
       const copia = entrada.data.slice().buffer;
@@ -2329,11 +2528,13 @@ export async function extractStructuredUpdates(
         ...defaults,
         sourceName: `${defaults.sourceName} › ${entrada.name}`,
       });
+      perfilesZip = mergeDetectedProfiles(perfilesZip, resultado.detectedProfiles);
       if (resultado.updates.length) {
         return {
           updates: resultado.updates,
           summary: `${resultado.summary} (desde ${entrada.name}, dentro del comprimido)`,
           warnings: resultado.warnings,
+          detectedProfiles: perfilesZip,
         };
       }
       if (resultado.warnings.length) avisos.push(`${entrada.name}: ${resultado.warnings[0]}`);
@@ -2343,6 +2544,7 @@ export async function extractStructuredUpdates(
       updates: [],
       summary: `Se abrieron ${entradas.length} archivos del comprimido, sin datos aplicables.`,
       warnings: avisos.slice(0, 3),
+      detectedProfiles: perfilesZip,
     };
   }
 
@@ -2391,6 +2593,15 @@ export async function extractStructuredUpdates(
       }
     }
     const noTabulares = [...seguridad, ...ventas, ...curvaS];
+    // Bloques propios del Informe Ejecutivo dentro de una presentación:
+    // señal débil, porque una lámina suelta no convierte el archivo entero
+    // en el informe (el lector fijo, con el texto «Informe Ejecutivo» y
+    // sus bloques, es quien da la señal fuerte).
+    const perfilesNoTabulares: DetectedProfile[] = [
+      ...(seguridad.length ? [{ id: "informe-ejecutivo", strength: "debil" as const, evidence: "lámina de Seguridad y Salud con indicadores" }] : []),
+      ...(ventas.length ? [{ id: "informe-ejecutivo", strength: "debil" as const, evidence: "frases fijas del informe de ventas" }] : []),
+      ...(curvaS.length ? [{ id: "informe-ejecutivo", strength: "debil" as const, evidence: "gráfico de Curva S en la presentación" }] : []),
+    ];
     let tablas;
     try {
       tablas = await readOfficeTables(bytes, extension);
@@ -2401,6 +2612,7 @@ export async function extractStructuredUpdates(
           ? "No se pudieron leer las tablas, pero sí el texto (seguridad o ventas)."
           : "El documento no se pudo abrir.",
         warnings: [`Comprueba que el archivo es un .${extension} moderno y no una versión antigua.`],
+        detectedProfiles: perfilesNoTabulares,
       };
     }
     if (!tablas.length) {
@@ -2409,6 +2621,7 @@ export async function extractStructuredUpdates(
           updates: noTabulares,
           summary: resumenDeSeguridad(noTabulares),
           warnings: [],
+          detectedProfiles: perfilesNoTabulares,
         };
       }
       return {
@@ -2433,22 +2646,24 @@ export async function extractStructuredUpdates(
             summary: `${updates.length} datos leídos de una tabla del documento` +
               (noTabulares.length ? `, más ${resumenDeSeguridad(noTabulares)}` : "") + ".",
             warnings,
+            detectedProfiles: perfilesNoTabulares,
           };
         }
       }
       const tabla = extractSheetProgress(filas, defaults);
-      if (tabla) return tabla;
+      if (tabla) return { ...tabla, detectedProfiles: mergeDetectedProfiles(tabla.detectedProfiles, perfilesNoTabulares) };
       // La cubicación mensual llega como matriz (un edificio por fila, un oficio
       // por columna): el Informe Ejecutivo la trae así. Es el formato que se
       // subía cada mes sin que actualizara nada.
       const matriz = extractMatrixProgress(filas, defaults);
-      if (matriz) return matriz;
+      if (matriz) return { ...matriz, detectedProfiles: mergeDetectedProfiles(matriz.detectedProfiles, perfilesNoTabulares) };
     }
     if (noTabulares.length) {
       return {
         updates: noTabulares,
         summary: resumenDeSeguridad(noTabulares),
         warnings: [],
+        detectedProfiles: perfilesNoTabulares,
       };
     }
     return {
@@ -2590,6 +2805,7 @@ export async function extractStructuredUpdates(
       const xmlSheets = await readZipEntries(bytes, (name) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name));
       const formulaCount = xmlSheets.reduce((count, entry) => count + [...new TextDecoder().decode(entry.data).matchAll(/<f(?:\s[^>]*)?>/g)].length, 0);
       flujo.updates.push({ key: "reprogrammedFlowAudit.formulaCount", value: formulaCount, area: defaults.area, cutoff: defaults.cutoff, sourceName: defaults.sourceName, sourceCurrency: defaults.sourceCurrency });
+      for (const update of flujo.updates) update.detectedProfileId ??= "flujo-reprogramado";
       results.push(flujo);
     }
 
@@ -2608,6 +2824,9 @@ export async function extractStructuredUpdates(
         summary: results.map((result) => result.summary).filter(Boolean).join(" "),
         warnings: [...new Set(results.flatMap((result) => result.warnings))],
         expectedBuildingCodes: [...expectedBuildingCodes],
+        // Un libro multipropósito (cubicación + flujo, curva + maestro…)
+        // conserva la huella de cada hoja: la ficha es la unión.
+        detectedProfiles: mergeDetectedProfiles(...results.map((result) => result.detectedProfiles)),
       };
     }
 
@@ -2642,7 +2861,7 @@ export async function extractStructuredUpdates(
       defaults.sourceName,
       defaults.currentUrbanismReportAreas,
     );
-    return {
+    return conPerfil({
       updates: plan.updates.map((update) => ({
         key: update.key,
         value: update.value,
@@ -2653,7 +2872,7 @@ export async function extractStructuredUpdates(
       })),
       summary: plan.summary,
       warnings: plan.warnings,
-    };
+    }, { id: "plan-project", strength: "fuerte", evidence: "namespace MSPDI de Microsoft Project" });
   }
 
   let candidates: Record<string, unknown>[] = [];
