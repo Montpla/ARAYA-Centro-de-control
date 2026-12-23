@@ -51,7 +51,7 @@ import {
   masterPlan,
   type MasterPlanFeature,
 } from "../lib/site-plan-layout";
-import { aerialViewCoordinates, aerialViewSize } from "../lib/aerial-view-layout";
+import { aerialViewAngles, aerialViewCoordinates, aerialViewSize } from "../lib/aerial-view-layout";
 import { computedView } from "../lib/computed-view";
 import { fetchWithEtag } from "../lib/conditional-fetch";
 import { suscribirPulso } from "./pulso-cliente";
@@ -3911,6 +3911,7 @@ function SitePlan({
                   <button
                     type="button"
                     className={`aerial-building-trigger${buildingMuted ? " is-progress-muted" : ""}`}
+                    style={{ transform: `rotate(${aerialViewAngles[building.shortName] ?? 0}deg)` }}
                     title={`Abrir TH-${building.shortName.padStart(2, "0")} · ${number.format(building.progress)}%${availableCount > 0 ? ` · ${availableCount} disponible${availableCount === 1 ? "" : "s"}` : ""}`}
                     aria-label={`Abrir TH-${building.shortName.padStart(2, "0")}`}
                     onClick={() => {

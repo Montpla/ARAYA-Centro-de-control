@@ -2412,9 +2412,11 @@ button {
   transform: translate(-50%, -50%) scale(1.14);
 }
 
-/* Vista 3D aérea (prototipo): el halo tras cada marcador reutiliza el
+/* Vista 3D aérea: el halo tras cada marcador reutiliza el
    --progress-color de la banda de avance del edificio (la misma escala que
    el plano 2D); el marcador con el número TH va encima, neutro y legible,
+   girado con el ángulo del eje largo de su tejado (lib/aerial-view-layout)
+   para seguir la orientación del edificio y no pisarse con los vecinos,
    y el punto verde con anillo señala los edificios con viviendas
    disponibles. Todo se dimensiona en cqw del .site-plan-image-wrap, como
    los hotspots del plano, para que imagen y marcas escalen juntas. */

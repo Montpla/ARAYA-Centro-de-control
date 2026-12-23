@@ -4,7 +4,7 @@
  * Coordenadas en porcentaje del ancho/alto de la imagen (x, y),
  * centradas sobre el tejado de cada edificio.
  *
- * Calibración (prototipo, 2026-12-23): el render no es una proyección
+ * Calibración (2026-12-23): el render no es una proyección
  * exacta del DWG —una homografía global deja residuos de ±2–4 %—, así
  * que las posiciones salen de la estructura del plano 2D (columnas y
  * parejas de filas de `lib/masterplan-layout.json`) anclada en los
@@ -97,4 +97,40 @@ export const aerialViewCoordinates: Record<string, { x: number; y: number }> = {
   "75": { x: 56.7, y: 52.7 },
   "76": { x: 56.2, y: 56.9 },
   "77": { x: 64.2, y: 60.0 },
+};
+
+/**
+ * Ángulo del eje largo de cada tejado en la imagen aérea, en grados
+ * (positivo = la etiqueta baja de izquierda a derecha, el sentido de
+ * `rotate()` en CSS). La etiqueta de cada marcador se gira este ángulo
+ * para ir en el mismo sentido que su tejado y no pisarse con las de
+ * las filas vecinas.
+ *
+ * Medición (2026-12-23): tensor de estructura de los gradientes en la
+ * ventana de cada tejado (la dirección dominante de borde da el eje
+ * corto; el largo es esa dirección + 90°). El método se validó contra
+ * ajustes directos de los bordes de la losa en cinco tejados repartidos
+ * por la imagen (TH-03, TH-05, TH-15, TH-70 y TH-71), que dejaron un
+ * sesgo medio de −1,5°, ya corregido en la tabla. Cada valor es la
+ * mediana del propio edificio y sus cuatro vecinos más próximos (el
+ * campo de ángulos de una misma retícula bajo una misma cámara varía
+ * de forma suave), redondeada a 0,5°. Resultado: entre 3° y 10,5°
+ * según la zona —más inclinado al este y al frente, más plano al
+ * fondo—, con una precisión estimada de ±2–3°, por debajo de lo que se
+ * aprecia en una etiqueta de este tamaño.
+ */
+export const aerialViewAngles: Record<string, number> = {
+  "1": 5.5, "2": 5.5, "3": 5.5, "4": 6.0, "5": 5.5, "6": 5.5,
+  "7": 5.5, "8": 6.0, "9": 6.5, "10": 6.0, "11": 4.5, "12": 4.0,
+  "13": 3.5, "14": 3.5, "15": 5.0, "16": 5.5, "17": 5.0, "18": 3.0,
+  "19": 4.0, "20": 5.5, "21": 5.5, "22": 4.5, "23": 5.0, "24": 5.0,
+  "25": 4.5, "26": 4.5, "27": 4.5, "28": 5.0, "29": 4.5, "30": 4.0,
+  "31": 4.0, "32": 4.5, "33": 5.5, "34": 5.5, "35": 5.0, "36": 4.0,
+  "37": 3.5, "38": 4.5, "39": 5.5, "40": 5.5, "41": 5.5, "42": 5.5,
+  "43": 4.5, "44": 5.0, "45": 7.0, "46": 7.0, "47": 6.0, "48": 4.5,
+  "49": 6.5, "50": 5.0, "51": 5.0, "52": 7.0, "53": 7.5, "54": 8.5,
+  "55": 7.0, "56": 6.5, "57": 5.5, "58": 5.5, "59": 7.0, "60": 7.0,
+  "61": 8.5, "62": 9.0, "63": 8.0, "64": 7.5, "65": 6.5, "66": 7.5,
+  "67": 7.0, "68": 8.5, "69": 9.0, "70": 8.5, "71": 8.5, "72": 8.5,
+  "73": 8.5, "74": 10.5, "75": 10.5, "76": 10.5, "77": 10.5
 };
