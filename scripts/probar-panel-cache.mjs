@@ -35,6 +35,8 @@ for (const ruta of ["/api/live-data", "/api/control-room", "/api/dashboard", "/a
   const [directa, primera] = await Promise.all([pedir(`${ruta}${ruta.includes("?") ? "&" : "?"}sin-guardar=1`), pedir(ruta)]);
   const cuerpoDirecto = await directa.json().catch(() => null);
   const cuerpoPrimero = await primera.json().catch(() => null);
+  // La copia se guarda después de responder: se le da tiempo.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   const segunda = await pedir(ruta);
   const cuerpoSegundo = await segunda.json().catch(() => null);
   const etag = segunda.headers.get("etag");
