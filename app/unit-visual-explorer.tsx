@@ -81,8 +81,10 @@ const TOUR_3D_BY_FLOOR: Record<number, { src: string; label: string }> = {
 // vestidor se ofrecen en todas las tipologías; el espacio exterior depende
 // de la planta, como en el propio proyecto: balcón en plantas 1 y 2
 // (Garden y Balcony Flex) y terraza solo en la Sunset (en su planta 4).
-// La sala
-// y la habitación secundaria también tienen foto, además de su 360°.
+// Regla del dueño: las estancias que ya tienen panorama 360° (sala,
+// cocina y las dos habitaciones) NO llevan foto, porque duplicaría el
+// panorama; por eso tampoco va en el balcón la foto de la sala con salida
+// al balcón.
 type PhotoTab = {
   id: string;
   label: string;
@@ -112,30 +114,9 @@ function photoTabsForFloor(floor: number): PhotoTab[] {
               alt: "Balcón de la vivienda",
               caption: "Balcón",
             },
-            {
-              src: "/explorador/foto-sala-balcon.jpg",
-              alt: "Sala de la vivienda con salida al balcón",
-              caption: "La sala con salida al balcón",
-            },
           ],
         };
   return [
-    {
-      id: "sala-foto",
-      label: "Sala",
-      images: [{ src: "/explorador/foto-sala.jpg", alt: "Sala de la vivienda", caption: "Sala" }],
-    },
-    {
-      id: "hab-secundaria-foto",
-      label: "Habitación secundaria",
-      images: [
-        {
-          src: "/explorador/foto-hab-secundaria.jpg",
-          alt: "Habitación secundaria de la vivienda, con dos camas",
-          caption: "Habitación secundaria",
-        },
-      ],
-    },
     {
       id: "bano",
       label: "Baño",
@@ -687,6 +668,14 @@ export function BuildingVisualPicker({
   const floorsTopDown = [3, 2, 1];
   const floorUnits = floor === null ? [] : building.units.filter((unit) => unit.floor === floor);
   const typology = floor === null ? null : typologyForFloor(floor);
+  // Plano mostrado en el detalle de planta: por defecto el primero de la
+  // tipología; si esta publica más de uno (la Sunset, dúplex: Planta 3 y
+  // Planta 4), el detalle ofrece el mismo selector de variantes que la
+  // ficha de la vivienda. La elección se recuerda por planta y al cambiar
+  // de planta se vuelve al primer plano.
+  const [detailPlanSelection, setDetailPlanSelection] = useState<{ forFloor: number; planId: string } | null>(null);
+  const detailPlanId = detailPlanSelection !== null && detailPlanSelection.forFloor === floor ? detailPlanSelection.planId : null;
+  const detailPlan = typology?.plans.find((item) => item.id === detailPlanId) ?? typology?.plans[0] ?? null;
 
   return (
     <section className="visual-building" aria-label="Edificio tipo por plantas">
@@ -747,13 +736,36 @@ export function BuildingVisualPicker({
           })}
         </div>
       )}
-      {floor !== null && typology && (
+      {floor !== null && typology && detailPlan && (
         <div className="visual-floor-detail">
           <figure className="visual-plan compact">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={typology.plans[0].src} alt={`Plano renderizado de la planta ${floor} (${typology.name})`} />
+            <img
+              src={detailPlan.src}
+              alt={
+                typology.plans.length > 1
+                  ? `Plano renderizado de la ${detailPlan.label} (${typology.name})`
+                  : `Plano renderizado de la planta ${floor} (${typology.name})`
+              }
+            />
+            {typology.plans.length > 1 && (
+              <div className="visual-plan-variants" role="tablist" aria-label="Variantes del plano">
+                {typology.plans.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={detailPlan.id === item.id}
+                    className={detailPlan.id === item.id ? "active" : ""}
+                    onClick={() => setDetailPlanSelection({ forFloor: floor, planId: item.id })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <figcaption>
-              Planta {floor} · {typology.name}. Plano oficial de la tipología.
+              {typology.plans.length > 1 ? detailPlan.label : `Planta ${floor}`} · {typology.name}. Plano oficial de la tipología.
             </figcaption>
           </figure>
           <div className="visual-floor-units">
