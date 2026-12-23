@@ -16,13 +16,48 @@ optimización de abajo: la mediana era de 42 ms de CPU por petición y 17 ms por
 tarea programada (límite gratuito: 10 ms), y el 22/12 se leyeron 13,5 M de
 filas (límite: 5 M). Guía completa: `docs/plan-gratuito-cloudflare.md`.
 
+**Estado: todo en producción desde el 23/12/2026** (PR #356, #357, #359 y #360,
+migración `0037` aplicada ese día con copia de seguridad previa). El panel
+sigue igual tras los cambios: 59 de 59 documentos, revisión 173, avance
+39,04 % provisional (el Excel de la curva de noviembre sigue sin llegar).
+
+CPU mediana medida por Cloudflare en producción (límite gratuito: 10 ms):
+
+| Petición | Antes | Ahora |
+| --- | --- | --- |
+| Página principal | 74 ms | 1,0 ms |
+| Sala de control | 44 ms | 1,0 ms |
+| Pulso cada 10 s | no existía | 1,2 ms |
+| Lista de archivos (340 KB) | 13 ms | 10,7 ms |
+| Tarea programada, con #357 y aún cada 15 min | 17 ms | 11,6 y 15 ms (dos pasadas) |
+
+En staging, no en producción: avisos 0,8 ms, datos vivos 0,7 ms, tablero
+0,6 ms, presencia 5,5 ms.
+
+**Pendiente de comprobar:**
+
+1. La CPU de la tarea con el #360 (cada hora, una sola consulta), sin medir
+   aún. Si sigue por encima de 10 ms: cada 3 horas o llevarla a GitHub.
+2. El 27/12, el uso real de varios días, para decidir si el dueño puede
+   cancelar Workers Paid. Si las fiestas dejan pocos datos, esperar.
+3. La primera subida real de la oficina con la lectura en GitHub: hasta ahora
+   sólo se ha probado con archivos de ensayo en staging y con la cola de
+   producción vacía. Seguirla de principio a fin.
+4. La lista de archivos, que pasa del límite por poco: aligerarla sólo si el
+   uso real lo pide.
+
+**Decisiones del dueño:** no pagar nada; no migrar por ahora a un servidor
+propio (queda como plan B si las medidas salen mal). **Sin decidir:** pasar el
+repositorio a privado (limitaría los minutos gratuitos de GitHub Actions y
+habría que ajustar las tareas programadas) y añadir `OPENAI_API_KEY` a GitHub.
+
 - **Respuestas guardadas** (`lib/panel-cache.ts`, `lib/panel-cache-run.ts`,
   delante del programa en `worker/index.ts`): una consulta valida la sesión y
   lee los contadores de versión; si nada cambió, «304» o la copia de R2.
   Cubre la página principal y siete rutas. Interruptor `CACHE_PANEL`.
 - **Migración `0037_versiones_panel`**: tabla de 8 filas y 42 disparadores que
-  suben el contador de cada ámbito. **Hay que aplicarla antes de desplegar**;
-  sin ella el panel sigue como antes, sin ahorro.
+  suben el contador de cada ámbito. Aplicada en producción; en un entorno
+  nuevo va antes del código (sin ella el panel funciona, pero sin ahorro).
 - **Pulso único** (`app/pulso-cliente.ts`): cada 10 s, sólo con la pestaña
   visible; cada pantalla pide lo suyo sólo si cambió.
 - **Lectura en GitHub** (`lib/procesado-github.ts`, `procesar-cola.yml`,
@@ -34,6 +69,12 @@ filas (límite: 5 M). Guía completa: `docs/plan-gratuito-cloudflare.md`.
 - **Fallo corregido:** desde el 18/12 el barrido de rescate lanzaba «malformed
   JSON» con cualquier archivo recién recibido (recibo vacío) y la cola tampoco
   se vacía en esa pasada.
+- **Verificación de cargas (#359):** desde el 13/12 `verificar-carga.mjs` no
+  arrancaba (importaciones sin extensión, que Node no resuelve): se lanza con
+  `tsx` y `tests/scripts-arrancan.test.mjs` lo vigila. Además, el avance
+  provisional ya no cuenta como anomalía: una carga correcta da «✔ Integrado» y,
+  aparte, el aviso de que falta el Excel de la curva. Los avisos del estado
+  general del panel quedan en el registro sin marcar el archivo.
 - **Cambia para la oficina:** un archivo tarda unos minutos en aparecer en el
   panel, no segundos.
 - **Vigilante cada hora** (antes, 15 min) y aligerado: `lib/vigilante-rapido.ts`
