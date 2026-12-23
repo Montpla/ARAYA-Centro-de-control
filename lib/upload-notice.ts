@@ -30,6 +30,11 @@ export type UploadNotice = {
 // Comprobaciones que señalan un documento que falta por subir, no un fallo
 // del archivo verificado.
 const MISSING_DOCUMENT_CHECKS = new Set(["curva_atrasada"]);
+// Avisos del estado general del panel (lib/panel-coherence.ts). Quedan en el
+// registro de la carga, pero no los causa el archivo: sin esta distinción,
+// cualquier archivo correcto se avisaba como «⚠ Revisar carga». Si el panel
+// deja de cuadrar de verdad llegan como anomalía, y ésas sí cuentan.
+const PANEL_STATE_CHECKS = new Set(["plan_vs_curva", "curva_no_monotona", "edificios_empezados_vs_kpi", "urbanismo_vs_plano"]);
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
 function shortHash(text: string) {
@@ -48,7 +53,8 @@ export function buildUploadNotices(input: {
   const note = String(input.note ?? "").trim();
   const problems = input.result.checks.filter((check) => check.severity !== "ok");
   const missing = problems.filter((check) => MISSING_DOCUMENT_CHECKS.has(check.id));
-  const own = problems.filter((check) => !MISSING_DOCUMENT_CHECKS.has(check.id));
+  const own = problems.filter((check) => !MISSING_DOCUMENT_CHECKS.has(check.id) &&
+    !(check.severity === "aviso" && PANEL_STATE_CHECKS.has(check.id)));
   const selfCheck = own.find((check) => check.id === "autocomprobacion");
 
   let category: UploadNoticeCategory;
