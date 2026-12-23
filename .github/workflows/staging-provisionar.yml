@@ -17,7 +17,13 @@ name: Provisionar entorno de staging
 # equipo en un segundo entorno.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      desde:
+        description: "Aplicar sólo desde esta migración (p. ej. 0031). Vacío = todas"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: staging-provisionar
@@ -38,4 +44,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DESDE: ${{ inputs.desde }}
         run: node scripts/staging-provisionar.mjs
