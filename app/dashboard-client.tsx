@@ -62,8 +62,8 @@ import {
 } from "../lib/subida-directa";
 import type { EtagState } from "../lib/conditional-fetch";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
-import { BuildingVisualPicker, UnitVisualExplorer } from "./unit-visual-explorer";
-import { AVAILABLE_UNIT_COUNT, countAvailableUnits } from "./unit-availability";
+import { BuildingVisualPicker, UnitVisualExplorer, typologyForFloor } from "./unit-visual-explorer";
+import { AVAILABLE_UNIT_COUNT, countAvailableUnits, isUnitAvailable } from "./unit-availability";
 import { describeSafetySource } from "../lib/safety-source";
 import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
 import {
@@ -3551,6 +3551,19 @@ function SitePlan({
   useEscapeToClose(() => setSelectedUrbanism(null));
   useEscapeToClose(() => setSelectedFeature(null));
   const allUnits = buildings.flatMap((item) => item.units);
+  // Lista lateral de viviendas disponibles, agrupada por edificio y
+  // ordenada por número de edificio y de apartamento. El dato sale de
+  // app/unit-availability.ts; aquí solo se cruza con el modelo vivo para
+  // poder abrir la ficha de cada vivienda.
+  const availableGroups = buildings
+    .map((building) => ({
+      building,
+      units: building.units
+        .filter((unit) => isUnitAvailable(unit.code))
+        .sort((a, b) => Number(a.code.split("-")[1]) - Number(b.code.split("-")[1])),
+    }))
+    .filter((group) => group.units.length > 0)
+    .sort((a, b) => Number(a.building.shortName) - Number(b.building.shortName));
   const blockedUnits = allUnits.filter((unit) => unit.status === "bloqueada").length;
   const mapUrbanismAreas = urbanismAreas;
   const progressLegend = progressBandDefinitions.map((band) => ({
@@ -3674,6 +3687,43 @@ function SitePlan({
           Pantalla completa
         </button>
       </div>
+      <div className="site-plan-layout">
+      <aside className="plan-available-panel" aria-label="Viviendas disponibles">
+        <div className="plan-available-head">
+          <span className="section-kicker">DISPONIBILIDAD COMERCIAL</span>
+          <h4>{AVAILABLE_UNIT_COUNT} viviendas disponibles</h4>
+          <p>Edificios con viviendas disponibles en la promoción. Toca una vivienda para abrir su ficha.</p>
+        </div>
+        <div className="plan-available-groups">
+          {availableGroups.map(({ building, units }) => (
+            <div className="plan-available-group" key={building.id}>
+              <h5>
+                Edificio {Number(building.shortName)}
+                <small>{units.length} {units.length === 1 ? "disponible" : "disponibles"}</small>
+              </h5>
+              {units.map((unit) => (
+                <button
+                  type="button"
+                  key={unit.id}
+                  className="plan-available-unit"
+                  aria-label={`Abrir ficha de la vivienda ${unit.code}`}
+                  onClick={() => {
+                    setPlanExpanded(false);
+                    setPlanBuilding(null);
+                    setSelectedUrbanism(null);
+                    setSelectedFeature(null);
+                    setSelectedUnit({ building, unit });
+                  }}
+                >
+                  <strong>{unit.code.split("-")[1]}</strong>
+                  <span>{typologyForFloor(unit.floor).name}</span>
+                  <i aria-hidden="true">→</i>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      </aside>
       <div className={`site-plan-canvas-scroll ${planExpanded ? "expanded" : ""}`}>
         {planExpanded && (
           <div className="expanded-plan-bar">
@@ -3730,10 +3780,10 @@ function SitePlan({
               if (!point) return null;
               const buildingProgressBand = progressBandClass(building.progress);
               const buildingMuted = planProgressFilter !== "all" && planProgressFilter !== buildingProgressBand;
-              // Disponibilidad comercial del edificio: pastilla con el
-              // recuento si tiene viviendas disponibles y, con el
-              // interruptor «Solo disponibles» activo, atenuación del
-              // edificio entero si no tiene ninguna.
+              // Disponibilidad comercial del edificio: sin marcas sobre
+              // el plano (el recuento vive en la lista lateral); solo, con
+              // el interruptor «Solo disponibles» activo, atenuación del
+              // edificio entero si no tiene ninguna vivienda disponible.
               const availableCount = countAvailableUnits(building.units.map((unit) => unit.code));
               const availabilityMuted = onlyAvailable && availableCount === 0;
               return (
@@ -3765,11 +3815,6 @@ function SitePlan({
                       TH-{building.shortName.padStart(2, "0")}
                     </button>
                   </div>
-                  {availableCount > 0 && (
-                    <span className="plan-availability-pill">
-                      {availableCount} {availableCount === 1 ? "disponible" : "disponibles"}
-                    </span>
-                  )}
                   <div className="plan-home-statuses" aria-label={`Apartamentos de TH-${building.shortName.padStart(2, "0")}`}>
                     {building.units.map((unit) => {
                       const unitBand = progressBandClass(unitOverallProgress(unit));
@@ -3826,6 +3871,7 @@ function SitePlan({
             </>
           </div>
         </div>
+      </div>
       </div>
       <details className="plan-feature-index">
         <summary>Equipamientos y espacios del nuevo plano · {masterPlan.features.length}</summary>
