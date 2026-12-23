@@ -586,7 +586,13 @@ async function deliverPushDelivery(deliveryId: number) {
   }
 }
 
+// El Worker que lee archivos dentro de GitHub Actions no tiene las claves de
+// envío: deja los avisos pendientes para el publicado en vez de gastar sus
+// intentos (lib/procesado-github.ts).
+const sinEnvioDeAvisos = () => process.env.PROCESADO_LOCAL === "1";
+
 export async function dispatchNotificationEvent(eventId: number, limit = MAX_DISPATCH_BATCH) {
+  if (sinEnvioDeAvisos()) return { attempted: 0 };
   await ensureNotificationFanout(eventId);
   const now = new Date().toISOString();
   const staleBefore = new Date(Date.now() - DELIVERY_LEASE_MS).toISOString();
@@ -609,6 +615,7 @@ async function deliverPushNotification(event: typeof notificationEvents.$inferSe
 }
 
 export async function dispatchPendingNotifications(limit = 5) {
+  if (sinEnvioDeAvisos()) return { fanouts: 0, deliveries: 0 };
   const boundedLimit = Math.max(1, Math.min(limit, MAX_DISPATCH_BATCH));
   const now = new Date().toISOString();
   const staleFanoutBefore = new Date(Date.now() - FANOUT_LEASE_MS).toISOString();

@@ -98,7 +98,7 @@ export function pendingSweeps(
     !(tipoEnColaDurable(env, extensionOf(file)) &&
       !esConversionPesada(extensionOf(file), Number(file.sizeBytes), WATCHDOG_LARGE_PDF_BYTES)));
   if (stuck.length) {
-    sweeps.push({ id: "subidas", workflow: "reintentar-subida-diferida.yml", inputs: {}, count: stuck.length, reason: `${stuck.length} subida(s) sin terminar de procesarse` });
+    sweeps.push({ id: "subidas", workflow: "procesar-cola.yml", inputs: {}, count: stuck.length, reason: `${stuck.length} subida(s) sin terminar de procesarse` });
   }
 
   const mpp = recent.filter((file) => extensionOf(file) === "mpp" && !childOf(file, "mpp_to_xml") &&

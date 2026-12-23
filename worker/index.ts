@@ -66,6 +66,9 @@ const worker = {
     // Fase 2: el cron también barre expedientes atascados con salida
     // automática y drena el outbox durable. Con el interruptor
     // COLA_DURABLE apagado ambas funciones no hacen nada.
+    // Con la lectura en GitHub (PROCESADO_EN_GITHUB) lo hace
+    // procesar-cola.yml, que también limpia: aquí sólo queda el vigilante.
+    if ((_env as unknown as Record<string, unknown>).PROCESADO_EN_GITHUB === "1") return;
     ctx.waitUntil((async () => {
       try {
         await barrerExpedientesAtascados();
