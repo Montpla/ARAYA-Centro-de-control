@@ -88,6 +88,22 @@ habría que ajustar las tareas programadas) y añadir `OPENAI_API_KEY` a GitHub.
   `comprobar-cargas.yml` (`detalle=uso-cloudflare` y `detalle=cpu-rutas`).
   Renovación: 12/01/2027.
 
+## Explorador visual del edificio tipo (22 y 23/12/2026)
+
+En producción y en `main` (PR #347 a #355). Al pinchar un edificio en el plano
+se abre el selector: vista 3D, vista frontal y lista de plantas.
+
+- **Marcas por apartamento** (#355, commit `931f10b`): 101, 102, 201, 202, 301 y
+  302 sobre el render; cada una abre directamente su ficha. Posiciones en
+  `BUILDING_IMAGES` (`app/unit-visual-explorer.tsx`), estilo
+  `.visual-unit-marker` (`app/globals.css`).
+- **Recorridos 3D** (`public/explorador/recorrido-*`): los originales (#353) con
+  la mejora de materiales e iluminación (#354, `ad4b30e`).
+- Comprobado el 23/12 con el Worker compilado: las seis marcas abren su ficha en
+  las dos vistas, y lo que sirve producción coincide con `main`.
+- **No desplegar desde un equipo sin traer antes `main`**: publicaría una versión
+  anterior y desharía cambios. Lo normal es fusionar y que despliegue GitHub.
+
 ## Optimización para el plan gratuito de Cloudflare (18/12/2026)
 
 Motivo: Workers Paid cobra 5 $/mes; el uso medido era 12-17 M filas
