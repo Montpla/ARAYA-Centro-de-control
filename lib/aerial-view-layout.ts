@@ -2,42 +2,39 @@
  * Posiciones de los 77 edificios sobre la vista aérea 3D
  * (`public/explorador/vista-aerea-3d.jpg`, 1170×666).
  * Coordenadas en porcentaje del ancho/alto de la imagen (x, y),
- * centradas sobre el tejado de cada edificio.
+ * centradas sobre la losa blanca de cada edificio.
  *
- * Calibración inicial (2026-12-23): el render no es una proyección
- * exacta del DWG —una homografía global deja residuos de ±2–4 %—, así
- * que las posiciones salen de la estructura del plano 2D (columnas y
- * parejas de filas de `lib/masterplan-layout.json`) anclada en los
- * tejados detectados sobre la propia imagen, columna a columna.
+ * Tercera pasada (2026-12-23, referencia del dueño): cada edificio
+ * tiene exactamente UNA losa rectangular blanca y brillante —la
+ * cubierta de la terraza superior— y el número TH debe ir sobre esa
+ * losa. Las pasadas anteriores centraban la etiqueta «sobre el
+ * tejado» en general y por eso muchas caían desplazadas sobre la
+ * terraza gris o sobre el edificio vecino (p. ej. TH-27 sobre TH-22,
+ * TH-54 junto a la calle del este, y toda la banda TH-13 a TH-21
+ * corrida un edificio hacia el suroeste).
  *
- * Recalibración del fondo (2026-12-23, segunda pasada): en la primera
- * pasada la mitad del fondo quedó mal —las etiquetas de la fila norte
- * y de la retícula este caían sobre tejados vecinos, sobre la piscina
- * o fuera de su edificio, y se pisaban entre sí—. Se ha medido de
- * nuevo, tejado a tejado sobre recortes ampliados de la imagen, la
- * fila norte (TH-37 a TH-45), las tres parejas de la retícula este
- * (TH-46 a TH-69) y, por error evidente de la misma zona, las filas
- * traseras del bloque oeste (TH-28 a TH-36, que iban desplazadas una
- * fila hacia el norte: la etiqueta de TH-36 caía en el tejado de
- * TH-37 y la de TH-37 quedaba entre los árboles). Cada número se
- * asignó cruzando la posición del tejado con el esqueleto del plano
- * 2D (`lib/masterplan-layout.json`): orden de filas de norte a sur,
- * de columnas de oeste a este y la numeración en serpiente de cada
- * pareja de filas. El frente y el centro (TH-01 a TH-27 y TH-70 a
- * TH-77) no se han movido.
+ * Método: segmentación de las zonas más luminosas y menos saturadas
+ * de la imagen (las losas son lo más blanco del render), limpieza de
+ * ruido (calles, plaza, cubierta del edificio de acceso, piscinas) y
+ * asignación número↔losa cruzando cada componente con el esqueleto
+ * del plano 2D (`lib/masterplan-layout.json`): filas de norte a sur,
+ * columnas de oeste a este y numeración en serpiente de cada pareja.
+ * Cada posición es el centro de masas de la losa (en unas pocas, la
+ * unión de sus fragmentos cuando una palmera o la caseta la parte).
+ * La correspondencia se verificó edificio a edificio sobre capturas
+ * ampliadas por zonas y por interpolación de columnas entre filas
+ * ya seguras.
  *
- * Certeza: la fila norte y la pareja A del este se midieron por
- * duplicado con acuerdo de hasta 0,6 %. En las parejas B y C del este
- * la dispersión entre mediciones llega a ±1 % (palmeras y losas
- * dobles); la correspondencia número↔tejado se comprobó visualmente
- * fila a fila sobre las capturas de la propia vista. Los menos
- * seguros son TH-62 y TH-69, la columna del borde este: su losa se
- * tapa en parte con las copas de los árboles del lindero.
- *
- * Pareja justa: TH-53 y TH-54 son vecinos diagonales y sus tejados
- * casi se tocan en el render; sus etiquetas van desplazadas a lo
- * largo del eje de su propio tejado (TH-53 hacia el noroeste y
- * TH-54 hacia el sureste) para no pisarse, sin salir de su losa.
+ * Certeza: 68 losas salen limpias de la segmentación. Quedan con
+ * menos certeza, por sombra o vegetación encima: TH-32, TH-37,
+ * TH-38 y TH-39 (losas sombreadas; posición medida con umbral local
+ * adaptativo y encajada en su retícula), TH-41 (misma situación en
+ * la fila norte), TH-51 (losa pequeña, parcialmente sombreada),
+ * TH-69 (losa tapada en parte por los árboles del lindero este; la
+ * posición encaja en la deriva de su columna) y TH-71 (losa más
+ * oscura que las demás, V medio 0,86 frente a 0,92–0,95 habitual).
+ * TH-7 va sobre la unión de los fragmentos visibles de su losa,
+ * partida por las palmeras.
  */
 export const aerialViewSize = { width: 1170, height: 666 } as const;
 
@@ -55,83 +52,83 @@ export function aerialViewDepthScale(y: number): number {
 }
 
 export const aerialViewCoordinates: Record<string, { x: number; y: number }> = {
-  "1": { x: 12.0, y: 62.5 },
-  "2": { x: 19.2, y: 65.1 },
-  "3": { x: 27.0, y: 69.2 },
-  "4": { x: 31.0, y: 60.6 },
-  "5": { x: 23.3, y: 57.3 },
-  "6": { x: 15.7, y: 56.2 },
-  "7": { x: 22.4, y: 49.5 },
-  "8": { x: 29.5, y: 51.8 },
-  "9": { x: 36.4, y: 54.2 },
-  "10": { x: 38.5, y: 46.5 },
-  "11": { x: 32.2, y: 42.7 },
-  "12": { x: 25.7, y: 42.2 },
-  "13": { x: 25.2, y: 37.8 },
-  "14": { x: 31.9, y: 37.6 },
-  "15": { x: 37.4, y: 34.9 },
-  "16": { x: 39.2, y: 30.5 },
-  "17": { x: 34.2, y: 30.9 },
-  "18": { x: 29.3, y: 31.3 },
-  "19": { x: 33.1, y: 26.1 },
-  "20": { x: 38.1, y: 25.9 },
-  "21": { x: 43.1, y: 25.4 },
-  "22": { x: 49.9, y: 20.7 },
-  "23": { x: 44.5, y: 20.9 },
-  "24": { x: 39.7, y: 21.2 },
-  "25": { x: 44.6, y: 15.7 },
-  "26": { x: 48.0, y: 17.4 },
-  "27": { x: 51.4, y: 19.1 },
-  "28": { x: 55.5, y: 14.7 },
-  "29": { x: 50.8, y: 13.8 },
-  "30": { x: 45.7, y: 12.9 },
-  "31": { x: 47.6, y: 8.6 },
-  "32": { x: 53.1, y: 9.1 },
-  "33": { x: 58.0, y: 10.9 },
-  "34": { x: 59.7, y: 7.8 },
-  "35": { x: 54.7, y: 6.8 },
-  "36": { x: 49.8, y: 5.8 },
-  "37": { x: 52.1, y: 1.8 },
-  "38": { x: 56.9, y: 2.9 },
-  "39": { x: 60.2, y: 4.3 },
-  "40": { x: 65.2, y: 5.2 },
-  "41": { x: 69.9, y: 6.0 },
-  "42": { x: 74.6, y: 7.3 },
-  "43": { x: 79.9, y: 8.4 },
-  "44": { x: 84.3, y: 9.5 },
-  "45": { x: 90.1, y: 11.0 },
-  "46": { x: 86.8, y: 14.4 },
-  "47": { x: 81.2, y: 12.9 },
-  "48": { x: 75.7, y: 11.8 },
-  "49": { x: 70.8, y: 10.5 },
-  "50": { x: 69.6, y: 13.3 },
-  "51": { x: 74.4, y: 14.5 },
-  "52": { x: 80.3, y: 15.9 },
-  "53": { x: 84.2, y: 17.2 },
-  "54": { x: 88.0, y: 19.7 },
-  "55": { x: 79.9, y: 19.3 },
-  "56": { x: 72.8, y: 19.3 },
-  "57": { x: 67.1, y: 18.8 },
-  "58": { x: 66.7, y: 22.3 },
-  "59": { x: 73.1, y: 23.0 },
-  "60": { x: 79.9, y: 22.3 },
-  "61": { x: 86.1, y: 22.8 },
-  "62": { x: 84.2, y: 26.5 },
-  "63": { x: 77.6, y: 26.8 },
-  "64": { x: 70.1, y: 27.7 },
-  "65": { x: 63.7, y: 26.5 },
-  "66": { x: 63.1, y: 30.4 },
-  "67": { x: 69.8, y: 32.0 },
-  "68": { x: 77.4, y: 30.4 },
-  "69": { x: 84.1, y: 31.9 },
-  "70": { x: 68.5, y: 46.3 },
-  "71": { x: 61.4, y: 43.0 },
-  "72": { x: 59.8, y: 47.8 },
-  "73": { x: 67.5, y: 50.7 },
-  "74": { x: 65.2, y: 55.6 },
-  "75": { x: 56.7, y: 52.7 },
-  "76": { x: 56.2, y: 56.9 },
-  "77": { x: 64.2, y: 60.0 },
+  "1": { x: 13.04, y: 60.04 },
+  "2": { x: 19.81, y: 63.57 },
+  "3": { x: 27.00, y: 67.21 },
+  "4": { x: 30.48, y: 59.77 },
+  "5": { x: 23.47, y: 56.43 },
+  "6": { x: 16.86, y: 53.28 },
+  "7": { x: 22.33, y: 45.38 },
+  "8": { x: 30.64, y: 47.96 },
+  "9": { x: 35.45, y: 50.58 },
+  "10": { x: 38.84, y: 44.70 },
+  "11": { x: 32.51, y: 42.12 },
+  "12": { x: 25.68, y: 40.55 },
+  "13": { x: 30.98, y: 33.15 },
+  "14": { x: 36.70, y: 35.33 },
+  "15": { x: 42.77, y: 37.68 },
+  "16": { x: 45.54, y: 32.77 },
+  "17": { x: 39.62, y: 30.73 },
+  "18": { x: 34.10, y: 28.66 },
+  "19": { x: 37.77, y: 23.24 },
+  "20": { x: 43.22, y: 25.09 },
+  "21": { x: 48.84, y: 26.95 },
+  "22": { x: 51.01, y: 23.01 },
+  "23": { x: 45.63, y: 21.29 },
+  "24": { x: 40.43, y: 19.64 },
+  "25": { x: 43.51, y: 15.10 },
+  "26": { x: 48.57, y: 16.68 },
+  "27": { x: 53.70, y: 18.29 },
+  "28": { x: 55.58, y: 14.93 },
+  "29": { x: 50.58, y: 13.48 },
+  "30": { x: 45.71, y: 12.10 },
+  "31": { x: 48.16, y: 8.27 },
+  "32": { x: 52.95, y: 9.53 },
+  "33": { x: 57.81, y: 10.91 },
+  "34": { x: 59.41, y: 8.10 },
+  "35": { x: 54.69, y: 6.89 },
+  "36": { x: 50.14, y: 5.72 },
+  "37": { x: 51.11, y: 1.85 },
+  "38": { x: 55.59, y: 3.24 },
+  "39": { x: 59.24, y: 4.31 },
+  "40": { x: 64.65, y: 5.50 },
+  "41": { x: 69.44, y: 6.08 },
+  "42": { x: 74.58, y: 7.31 },
+  "43": { x: 78.90, y: 8.61 },
+  "44": { x: 84.49, y: 9.94 },
+  "45": { x: 89.49, y: 11.13 },
+  "46": { x: 86.81, y: 14.70 },
+  "47": { x: 81.19, y: 13.34 },
+  "48": { x: 75.92, y: 11.86 },
+  "49": { x: 70.70, y: 10.52 },
+  "50": { x: 69.47, y: 13.48 },
+  "51": { x: 74.38, y: 14.85 },
+  "52": { x: 80.02, y: 16.29 },
+  "53": { x: 86.17, y: 18.01 },
+  "54": { x: 85.17, y: 22.73 },
+  "55": { x: 79.11, y: 21.00 },
+  "56": { x: 73.33, y: 19.35 },
+  "57": { x: 67.72, y: 17.72 },
+  "58": { x: 66.28, y: 21.26 },
+  "59": { x: 72.10, y: 22.99 },
+  "60": { x: 78.07, y: 24.85 },
+  "61": { x: 84.39, y: 26.74 },
+  "62": { x: 83.19, y: 32.42 },
+  "63": { x: 76.49, y: 30.34 },
+  "64": { x: 70.26, y: 28.42 },
+  "65": { x: 64.15, y: 26.37 },
+  "66": { x: 62.43, y: 30.60 },
+  "67": { x: 68.76, y: 32.81 },
+  "68": { x: 74.59, y: 34.74 },
+  "69": { x: 82.24, y: 37.17 },
+  "70": { x: 69.45, y: 40.30 },
+  "71": { x: 60.72, y: 40.25 },
+  "72": { x: 60.53, y: 43.21 },
+  "73": { x: 67.50, y: 45.81 },
+  "74": { x: 65.14, y: 54.13 },
+  "75": { x: 57.63, y: 51.09 },
+  "76": { x: 54.94, y: 57.79 },
+  "77": { x: 63.67, y: 61.28 },
 };
 
 /**
