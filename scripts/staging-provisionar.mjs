@@ -43,7 +43,11 @@ const info = await wrangler(["d1", "info", D1_NAME, "--json"]);
 const parsed = JSON.parse(info);
 console.log(`database_id: ${parsed.uuid}`);
 
-const migrationFiles = readdirSync("drizzle").filter((name) => name.endsWith(".sql")).sort();
+// DESDE=0031 aplica sólo a partir de esa migración: repetir una antigua ya
+// aplicada puede devolver un error interno de Cloudflare (7500) en vez de «ya
+// existe» y parar el aprovisionado antes de llegar a las nuevas.
+const DESDE = String(process.env.DESDE ?? "").trim();
+const migrationFiles = readdirSync("drizzle").filter((name) => name.endsWith(".sql") && name >= DESDE).sort();
 console.log(`\n=== Aplicando ${migrationFiles.length} migraciones contra ${D1_NAME} ===`);
 for (const file of migrationFiles) {
   console.log(`--- drizzle/${file} ---`);

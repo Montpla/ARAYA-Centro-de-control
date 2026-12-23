@@ -53,6 +53,7 @@ import {
 } from "../lib/site-plan-layout";
 import { computedView } from "../lib/computed-view";
 import { fetchWithEtag } from "../lib/conditional-fetch";
+import { suscribirPulso } from "./pulso-cliente";
 import {
   LIMITES_SUBIDA_DIRECTA,
   Sha256Incremental,
@@ -5162,23 +5163,25 @@ function SuppliersView({ suppliers, onAdd, currency, canAccessFinance }: { suppl
     const refreshPayables = async () => {
       try {
         const { response, commitEtag } = await fetchWithEtag("/api/payables", payablesEtag);
-        if (response.status === 304) return;
+        if (response.status === 304) return true;
         if (!response.ok) throw new Error("No se pudo consultar el detalle de facturas.");
         const payload = await response.json() as PayablesDataset;
-        if (!active) return;
+        if (!active) return true;
         setPayables(payload);
         setPayablesError("");
         commitEtag();
+        return true;
       } catch (error) {
-        if (!active) return;
+        if (!active) return true;
         setPayablesError(error instanceof Error ? error.message : "No se pudo consultar el detalle de facturas.");
+        return false;
       }
     };
     void refreshPayables();
-    const interval = window.setInterval(() => void refreshPayables(), 5_000);
+    const soltar = suscribirPulso(["vivo", "archivos", "usuarios"], refreshPayables);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      soltar();
     };
   }, [canAccessFinance]);
 
@@ -8158,7 +8161,7 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
     }
 
     async function refreshChanges() {
-      if (!changeCursorRef.current || pollingRef.current) return;
+      if (!changeCursorRef.current || pollingRef.current) return false;
       pollingRef.current = true;
       try {
         let cursor = changeCursorRef.current;
@@ -8199,8 +8202,10 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
           commitEtag();
           if (!payload.hasMore) break;
         }
+        return true;
       } catch (refreshError) {
         if (active) setError(refreshError instanceof Error ? refreshError.message : "No se pudieron sincronizar los cambios documentales.");
+        return false;
       } finally {
         pollingRef.current = false;
       }
@@ -8211,11 +8216,19 @@ function CollaborativeFileRegistry({ currentUser }: { currentUser: DashboardUser
       else void initialize();
     };
     void initialize();
-    const interval = window.setInterval(() => void refreshChanges(), 5_000);
+    // Cada pasada contrasta 75 expedientes conocidos (así se detectan los
+    // retirados); ante un cambio se dan las necesarias para cubrirlos todos.
+    const soltar = suscribirPulso(["archivos", "actividad", "usuarios"], async () => {
+      const pasadas = Math.max(1, Math.ceil(filesRef.current.length / 75));
+      for (let pasada = 0; pasada < pasadas && active; pasada += 1) {
+        if (!(await refreshChanges())) return false;
+      }
+      return true;
+    });
     window.addEventListener("araya-files-updated", onFilesUpdated);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      soltar();
       window.removeEventListener("araya-files-updated", onFilesUpdated);
     };
   }, [currentUser.email, currentUser.financeAccess, currentUser.role]);
@@ -8525,28 +8538,30 @@ function DataHistoryPanel() {
     let active = true;
     const historyEtag: EtagState = { etag: "" };
     const refresh = () => {
-      void fetchDataHistory(historyEtag)
+      return fetchDataHistory(historyEtag)
         .then((result) => {
-          if (!active || !result) return;
+          if (!active || !result) return true;
           setChanges(result.payload.changes);
           setActivity(result.payload.activity);
           setError("");
           result.commitEtag();
+          return true;
         })
         .catch((refreshError: unknown) => {
           if (active) setError(refreshError instanceof Error ? refreshError.message : "No se pudo consultar el historial.");
+          return false;
         })
         .finally(() => {
           if (active) setLoading(false);
         });
     };
-    refresh();
-    const interval = window.setInterval(refresh, 5_000);
-    const onFilesUpdated = () => refresh();
+    void refresh();
+    const soltar = suscribirPulso(["vivo", "archivos", "actividad", "usuarios"], refresh);
+    const onFilesUpdated = () => void refresh();
     window.addEventListener("araya-files-updated", onFilesUpdated);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      soltar();
       window.removeEventListener("araya-files-updated", onFilesUpdated);
     };
   }, []);
@@ -10083,17 +10098,22 @@ export function DashboardClient({
       const { response, commitEtag } = await fetchWithEtag("/api/control-room", controlRoomEtagRef.current);
       if (response.status === 304) {
         setControlRoomError("");
-        return;
+        return true;
       }
       const payload = (await response.json()) as ControlRoomSnapshot & { error?: string };
       if (!response.ok) throw new Error(payload.error || "Sala operativa no disponible.");
-      setControlRoom(payload);
+      // El servidor acaba de confirmar que esta foto es la vigente, aunque la
+      // calculara antes (lib/panel-cache.ts): la hora que se enseña es la de
+      // la comprobación.
+      setControlRoom({ ...payload, generatedAt: new Date().toISOString() });
       setControlRoomError("");
       commitEtag();
+      return true;
     } catch (refreshError) {
       setControlRoomError(
         refreshError instanceof Error ? refreshError.message : "Sala operativa no disponible.",
       );
+      return false;
     } finally {
       setControlRoomLoading(false);
     }
@@ -10334,13 +10354,13 @@ export function DashboardClient({
     let cachedDashboard: DashboardPayload | null = null;
 
     const refreshNotifications = async () => {
-      if (notificationsRefreshing || !navigator.onLine) return;
+      if (notificationsRefreshing || !navigator.onLine) return false;
       notificationsRefreshing = true;
       try {
         const { response, commitEtag } = await fetchWithEtag("/api/notifications?limit=100", notificationsEtag, {
           credentials: "same-origin",
         });
-        if (response.status === 304) return;
+        if (response.status === 304) return true;
         if (!response.ok) throw new Error("Notificaciones no disponibles.");
         const payload = await response.json() as ServerNotificationsResponse;
         const incoming = Array.isArray(payload.notifications)
@@ -10350,15 +10370,17 @@ export function DashboardClient({
           setServerNotifications((current) => mergeServerNotifications(current, incoming));
           commitEtag();
         }
+        return true;
       } catch {
         // La bandeja local continúa funcionando cuando el servidor no responde.
+        return false;
       } finally {
         notificationsRefreshing = false;
       }
     };
 
     const refreshLiveData = async () => {
-      if (liveDataRefreshing) return;
+      if (liveDataRefreshing) return false;
       liveDataRefreshing = true;
       try {
         const [
@@ -10387,7 +10409,7 @@ export function DashboardClient({
               refreshedAt: new Date().toISOString(),
             }));
           }
-          return;
+          return true;
         }
         if ((!liveResponse.ok && !liveNotModified) || (!dashboardResponse.ok && !dashboardNotModified)) {
           throw new Error("Sincronización no disponible");
@@ -10435,7 +10457,9 @@ export function DashboardClient({
         setLiveSync({
           status: "connected",
           revision: liveData.revision ?? 0,
-          refreshedAt: liveData.refreshedAt ?? new Date().toISOString(),
+          // Hora de la comprobación, no la del cálculo: el servidor puede
+          // servir una respuesta guardada que sigue siendo la vigente.
+          refreshedAt: new Date().toISOString(),
           latestEvent: liveData.latestEvent ?? null,
         });
         // Sólo ahora, con la revisión ya aplicada y pintada, se cachean
@@ -10447,6 +10471,7 @@ export function DashboardClient({
         cachedDashboard = dashboardData;
         commitEtagLive();
         commitEtagDashboard();
+        return true;
       } catch (error) {
         // Sin este registro, un fallo al aplicar una revisión deshacía todo
         // el ciclo en silencio y el panel seguía con los valores base.
@@ -10459,6 +10484,7 @@ export function DashboardClient({
           // navegador, no este fallo.
           setLiveSync((current) => ({ ...current, status: "error" }));
         }
+        return false;
       } finally {
         liveDataRefreshing = false;
       }
@@ -10470,12 +10496,25 @@ export function DashboardClient({
       void refreshLiveData();
     };
     refreshAll();
-    const interval = window.setInterval(refreshAll, 5_000);
+    // El pulso (app/pulso-cliente.ts) avisa sólo cuando algo cambió; mientras
+    // tanto confirma que la conexión sigue viva sin pedir nada pesado.
+    const soltarSala = suscribirPulso(["vivo", "archivos", "acciones", "ia", "usuarios"], () => active ? refreshControlRoom() : true);
+    const soltarAvisos = suscribirPulso(["avisos", "usuarios"], refreshNotifications);
+    const soltarDatos = suscribirPulso(["vivo", "archivos", "tablero", "usuarios"], refreshLiveData, () => {
+      if (!active) return;
+      setLiveSync((current) => current.status === "error" ? current : {
+        ...current,
+        status: "connected",
+        refreshedAt: new Date().toISOString(),
+      });
+    });
     window.addEventListener("araya-control-room-updated", refreshAll);
     window.addEventListener("araya-files-updated", refreshAll);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      soltarSala();
+      soltarAvisos();
+      soltarDatos();
       window.removeEventListener("araya-control-room-updated", refreshAll);
       window.removeEventListener("araya-files-updated", refreshAll);
     };
