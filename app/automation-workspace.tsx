@@ -112,7 +112,10 @@ export function AutomationWorkspace({
 
   useEffect(() => {
     const initial = window.setTimeout(() => void refresh(), 0);
-    const timer = window.setInterval(() => void refresh(), 30_000);
+    // Recalcula periodos y requisitos: cada 5 minutos y sólo a la vista.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void refresh();
+    }, 5 * 60_000);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(timer);

@@ -52,3 +52,10 @@ test("los workflows que procesan archivos arrancan el Worker en el runner", asyn
     assert.match(texto, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/, nombre);
   }
 });
+
+test("abrir el panel no recalcula el centro de automatización", async () => {
+  const guia = await leer("app/onboarding-assistant.tsx");
+  assert.match(guia, /void fetch\("\/api\/automation-center\?parte=bienvenida"/);
+  const ruta = await leer("app/api/automation-center/route.ts");
+  assert.ok(ruta.indexOf('=== "bienvenida"') < ruta.indexOf("await ensureCurrentReportingPeriods("));
+});
