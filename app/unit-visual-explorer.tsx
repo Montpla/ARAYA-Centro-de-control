@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Building, Unit } from "./demo-data";
+import { isUnitAvailable } from "./unit-availability";
 
 type Typology = {
   name: string;
@@ -512,6 +513,7 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
         <strong>
           Tipología {typology.name}
           {unitCode ? ` · Apartamento ${unitCode}` : ""}
+          {unitCode && isUnitAvailable(unitCode) ? <span className="visual-availability-badge">Disponible</span> : null}
         </strong>
         <small>{typology.detail}</small>
       </div>
@@ -669,11 +671,15 @@ function BuildingImageView({
   units,
   onSelectUnit,
   onImageError,
+  onlyAvailable = false,
 }: {
   view: Exclude<BuildingViewId, "plantas">;
   units: Unit[];
   onSelectUnit: (unit: Unit) => void;
   onImageError: (view: Exclude<BuildingViewId, "plantas">) => void;
+  // Con el interruptor «Solo disponibles» activo, las marcas de las
+  // viviendas no disponibles se atenúan mucho más (ver el plano).
+  onlyAvailable?: boolean;
 }) {
   const image = BUILDING_IMAGES[view];
   return (
@@ -685,13 +691,20 @@ function BuildingImageView({
           const number = unit.code.split("-")[1] ?? unit.code;
           const marker = image.markers[number];
           if (!marker) return null;
+          // Disponibilidad comercial (app/unit-availability.ts): la marca
+          // de una vivienda disponible va en verde y la de las demás, como
+          // la de siempre pero algo atenuada; la posición no cambia.
+          const available = isUnitAvailable(unit.code);
+          const markerClass = available
+            ? "visual-unit-marker is-available"
+            : `visual-unit-marker is-unavailable${onlyAvailable ? " is-dimmed" : ""}`;
           return (
             <button
               key={unit.id}
               type="button"
-              className="visual-unit-marker"
+              className={markerClass}
               style={{ left: `${marker.left}%`, top: `${marker.top}%` }}
-              aria-label={`Apartamento ${number}: ver ficha y recorrido 360°`}
+              aria-label={`Apartamento ${number}${available ? " (disponible)" : ""}: ver ficha y recorrido 360°`}
               onClick={() => onSelectUnit(unit)}
             >
               {number}
@@ -707,9 +720,13 @@ function BuildingImageView({
 export function BuildingVisualPicker({
   building,
   onSelectUnit,
+  onlyAvailable = false,
 }: {
   building: Building;
   onSelectUnit: (unit: Unit) => void;
+  // Interruptor «Solo disponibles» del plano: atenúa más las marcas de
+  // las viviendas no disponibles en los renders del edificio.
+  onlyAvailable?: boolean;
 }) {
   const [floor, setFloor] = useState<number | null>(null);
   const [view, setView] = useState<BuildingViewId>("tipo3d");
@@ -767,7 +784,7 @@ export function BuildingVisualPicker({
         </button>
       </div>
       {effectiveView !== "plantas" ? (
-        <BuildingImageView view={effectiveView} units={building.units} onSelectUnit={onSelectUnit} onImageError={onImageError} />
+        <BuildingImageView view={effectiveView} units={building.units} onSelectUnit={onSelectUnit} onImageError={onImageError} onlyAvailable={onlyAvailable} />
       ) : (
         <div className="visual-floors">
           {floorsTopDown.map((item) => {

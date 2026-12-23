@@ -558,12 +558,17 @@ textarea:focus-visible,
 .filter-row button,
 .plan-mode-switch button,
 .plan-legend button,
+.plan-availability button,
 .plan-quick-actions button,
 .workspace-connections button,
 .workspace-document-list button {
   min-height: 44px;
   font-size: 12px;
   font-weight: 700;
+}
+
+.plan-availability-legend {
+  font-size: 12px;
 }
 
 .filter-row button {
@@ -1624,6 +1629,7 @@ textarea:focus-visible,
   .filter-row button,
   .plan-mode-switch button,
   .plan-legend button,
+  .plan-availability button,
   .plan-quick-actions button,
   .close-button {
     min-height: 48px;
