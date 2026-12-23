@@ -102,6 +102,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DIAS: ${{ inputs.horas == '24' && '8' || inputs.horas }}
         run: node scripts/ver-uso-cloudflare.mjs
+      - name: Respuestas guardadas del panel (staging o producción)
+        if: ${{ inputs.detalle == 'panel-cache' || inputs.detalle == 'panel-cache-staging' }}
+        env:
+          PANEL_URL: ${{ inputs.detalle == 'panel-cache-staging' && 'https://araya-centro-control-staging.grupobricket.workers.dev' || '' }}
+          PANEL_EMAIL: ${{ inputs.detalle == 'panel-cache-staging' && secrets.STAGING_VERIFY_EMAIL || secrets.DEPLOY_VERIFY_EMAIL }}
+          PANEL_PIN: ${{ inputs.detalle == 'panel-cache-staging' && secrets.STAGING_VERIFY_PIN || secrets.DEPLOY_VERIFY_PIN }}
+        run: node scripts/probar-panel-cache.mjs
       - name: CPU por tipo de petición (un minuto por ruta, sólo lecturas)
         if: ${{ inputs.detalle == 'cpu-rutas' }}
         env:
