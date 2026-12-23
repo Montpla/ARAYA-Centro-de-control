@@ -11,7 +11,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const PRODUCTION_URL = process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 const FILTRO = (process.env.FILTRO ?? "").toLowerCase();
 const MAX_POR_EJECUCION = Math.max(1, Math.min(5, Number(process.env.MAX_POR_EJECUCION ?? 3) || 3));

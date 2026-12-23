@@ -9,7 +9,7 @@ name: Reintentar subida diferida
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "51 */6 * * *"
   workflow_dispatch:
     inputs:
       fileId:
@@ -20,16 +20,25 @@ on:
 
 permissions:
   issues: write
+  actions: write
+  contents: read
 
 jobs:
   reintentar:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GITHUB_ACTIONS_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # El trabajo pesado lo hace el Worker dentro de este runner, no Cloudflare.
+      - uses: ./.github/actions/worker-local
       - name: Reintentar subida diferida
         env:
           DEPLOY_VERIFY_EMAIL: ${{ secrets.DEPLOY_VERIFY_EMAIL }}

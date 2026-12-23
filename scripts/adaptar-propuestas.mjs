@@ -10,7 +10,8 @@
 // Excepción: los que ya tienen campo propio en el modelo no se republican —
 // aparecerían dos veces—; sólo se cierran anotando dónde viven ahora.
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 
 // Propuestas a las que se les dio su propio campo en vez de dejarlas como

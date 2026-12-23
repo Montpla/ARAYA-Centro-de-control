@@ -13,7 +13,8 @@ import { listarTodosLosArchivos } from "./listar-archivos.mjs";
 import { materializeSpatialLiveData } from "../lib/spatial-live-data.ts";
 import { evaluatePanelCoherence } from "../lib/panel-coherence.ts";
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 // Un identificador exacto, o un texto del nombre (para lanzarlo a mano).
 let FILE_ID = (process.env.FILE_ID ?? "").trim();
 const NOTIFICAR = process.env.NOTIFICAR !== "0";

@@ -1,6 +1,6 @@
 # ARAYA Centro de Control — Estado de continuidad
 
-Actualizado: 18/12/2026
+Actualizado: 23/12/2026
 Zona horaria del usuario: Europe/Madrid
 
 > **Para cualquier asistente (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor…):**
@@ -8,6 +8,39 @@ Zona horaria del usuario: Europe/Madrid
 > sección, que es el estado canónico vigente y **sustituye a todas las
 > anteriores**. Las secciones fechadas más abajo son historial; si contradicen a
 > esta, manda esta.
+
+## Coste cero en Cloudflare: sondeos, página y lectura de archivos (23/12/2026)
+
+Petición del dueño: no pagar nada. Medido del 13 al 23/12/2026, tras la
+optimización de abajo: la mediana era de 42 ms de CPU por petición y 17 ms por
+tarea programada (límite gratuito: 10 ms), y el 22/12 se leyeron 13,5 M de
+filas (límite: 5 M). Guía completa: `docs/plan-gratuito-cloudflare.md`.
+
+- **Respuestas guardadas** (`lib/panel-cache.ts`, `lib/panel-cache-run.ts`,
+  delante del programa en `worker/index.ts`): una consulta valida la sesión y
+  lee los contadores de versión; si nada cambió, «304» o la copia de R2.
+  Cubre la página principal y siete rutas. Interruptor `CACHE_PANEL`.
+- **Migración `0037_versiones_panel`**: tabla de 8 filas y 42 disparadores que
+  suben el contador de cada ámbito. **Hay que aplicarla antes de desplegar**;
+  sin ella el panel sigue como antes, sin ahorro.
+- **Pulso único** (`app/pulso-cliente.ts`): cada 10 s, sólo con la pestaña
+  visible; cada pantalla pide lo suyo sólo si cambió.
+- **Lectura en GitHub** (`lib/procesado-github.ts`, `procesar-cola.yml`,
+  `scripts/worker-en-github.mjs`, `.github/actions/worker-local`): el Worker
+  recibe y encola; un runner arranca el mismo Worker con la base y el almacén
+  de producción y vacía la cola. Interruptor `PROCESADO_EN_GITHUB`. Los scripts
+  que procesan usan `PANEL_API_URL`. Los cron de GitHub pasan a cada 6 h: lo
+  urgente lo piden la propia subida y el vigilante.
+- **Fallo corregido:** desde el 18/12 el barrido de rescate lanzaba «malformed
+  JSON» con cualquier archivo recién recibido (recibo vacío) y la cola tampoco
+  se vacía en esa pasada.
+- **Cambia para la oficina:** un archivo tarda unos minutos en aparecer en el
+  panel, no segundos.
+- **`OPENAI_API_KEY`** es opcional en los secretos de GitHub: sin ella, los
+  documentos sin lector fijo no se leen con IA (y no se gasta).
+- **No cancelar Workers Paid** hasta medir unos días en producción con
+  `comprobar-cargas.yml` (`detalle=uso-cloudflare` y `detalle=cpu-rutas`).
+  Renovación: 12/01/2027.
 
 ## Optimización para el plan gratuito de Cloudflare (18/12/2026)
 

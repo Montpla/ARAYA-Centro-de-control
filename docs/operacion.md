@@ -43,10 +43,10 @@ queda con motivo y paso de retirada posterior.
 | --- | --- | --- | --- |
 | Vigilante de Cloudflare (`lib/cloudflare-watchdog*.ts`, cron del Worker cada 15 min) | Mira D1 y pide a GitHub los barridos con trabajo pendiente, sin depender del programador de GitHub | Parcial: el barrido «subidas» sí (outbox + barrido de atascados); conversiones y verificaciones no | **Tras el interruptor**: con `COLA_DURABLE=1` para un tipo deja de pedir «subidas» para ese tipo (prueba en `tests/cloudflare-watchdog.test.mjs`). El resto de barridos se sigue pidiendo |
 | Cron del Worker cada 15 min (`worker/index.ts`) | Vigilante + (Fase 2) barrido de atascados y drenado del outbox + (Fase 4) limpieza de subidas directas caducadas | Es la propia cobertura nueva | Se queda. Staging no lleva cron a propósito |
-| `reintentar-subida-diferida.yml` (cron 5 min + disparo al diferir) | Reintenta desde GitHub expedientes en «recibido»/extracción caducada si el `waitUntil` murió | Sí, cuando la cola esté encendida para todos los tipos no pesados | **Se queda por ahora**: con la cola apagada es la red que sostiene producción. El disparo al diferir ya no se pide para tipos encolados (la ruta retorna antes). Paso posterior abajo |
-| `reprocesar-obsoletos.yml` (cron 15 min) | Relee expedientes con versión de ingesta antigua; de paso reintenta fallos técnicos | La relectura por versión no; el reintento técnico sí | Se queda por la relectura por versión. Paso posterior: quitar `technicalRetryCandidate` cuando la cola cubra todos los tipos |
+| `reintentar-subida-diferida.yml` (cron 6 h + disparo al diferir) | Reintenta desde GitHub expedientes en «recibido»/extracción caducada si el `waitUntil` murió | Sí, cuando la cola esté encendida para todos los tipos no pesados | **Se queda por ahora**: con la cola apagada es la red que sostiene producción. El disparo al diferir ya no se pide para tipos encolados (la ruta retorna antes). Paso posterior abajo |
+| `reprocesar-obsoletos.yml` (cron 6 h) | Relee expedientes con versión de ingesta antigua; de paso reintenta fallos técnicos | La relectura por versión no; el reintento técnico sí | Se queda por la relectura por versión. Paso posterior: quitar `technicalRetryCandidate` cuando la cola cubra todos los tipos |
 | `reintentar-verificaciones.yml` (cron 3 h) | Lanza verificaciones nunca hechas, revisiones de Claude sin terminar y PR de arreglo sin fusionar (máx. 3) | No: la cola procesa archivos, no verifica el panel ni retoma arreglos | Se queda |
-| `convertir-mpp.yml` (15 min), `convertir-xls.yml` (30 min), `comprimir-pdf.yml` (30 min), `convertir-dwg.yml` (1 h) | Conversiones pesadas con binarios que el Worker no tiene | No, por diseño: la cola las excluye (`esConversionPesada`) | Se quedan |
+| `convertir-mpp.yml`, `convertir-xls.yml`, `comprimir-pdf.yml`, `convertir-dwg.yml` (cron 6 h + disparo al subir) | Conversiones pesadas con binarios que el Worker no tiene | No, por diseño: la cola las excluye (`esConversionPesada`) | Se quedan |
 | `auditoria-nocturna.yml` (diaria), `backup-produccion.yml` (diaria) | Auditoría de producción y copia con restauración de prueba | No | Se quedan |
 | Barrido de atascados + drenado (Fase 2, en el cron) | Salida automática de contraste/observado/recibido con lease caducado | Es la cobertura nueva | Se queda; desde la Fase 5 respeta `COLA_DURABLE_TIPOS` y excluye conversiones pesadas, igual que la subida al diferir |
 
@@ -149,12 +149,13 @@ producción); `CLOUDFLARE_*` = `CLOUDFLARE_API_TOKEN`/
 | `deploy.yml` | Despliega producción (pruebas + ensayo con archivos reales + `wrangler deploy` + verificación) | Push a `main` + manual | `CLOUDFLARE_*`, `DEPLOY_VERIFY_*` |
 | `verificar-carga.yml` | Verifica una carga, avisa y, si hay anomalía, circuito de arreglo con Claude (ver arriba) | Disparo del Worker al subir + manual | `DEPLOY_VERIFY_*`, `CLAUDE_CODE_OAUTH_TOKEN`, `AUTOMERGE_TOKEN` |
 | `responder-carga.yml` | Convierte `/A`, `/deshacer`, `/decido …` del dueño en encargo | Comentario en incidencia de carga | — (token del workflow) |
-| `reintentar-subida-diferida.yml` | Reintenta expedientes atascados en «recibido» | Cron 5 min + disparo al diferir + manual | `DEPLOY_VERIFY_*` |
-| `reprocesar-obsoletos.yml` | Relee expedientes con lector antiguo (lotes de 5) | Cron 15 min + manual (simula por defecto) | `DEPLOY_VERIFY_*` |
-| `convertir-mpp.yml` | Project `.mpp` → XML y lectura | Cron 15 min + disparo al subir + manual | `DEPLOY_VERIFY_*` |
-| `convertir-xls.yml` | Excel antiguo `.xls` → `.xlsx` | Cron 30 min + disparo al subir + manual | `DEPLOY_VERIFY_*` |
-| `comprimir-pdf.yml` | Comprime PDF > 15 MB y lee la copia ligera | Cron 30 min + disparo al subir + manual | `DEPLOY_VERIFY_*` |
-| `convertir-dwg.yml` | DWG → vista PNG navegable reingerida | Cron 1 h + manual | `DEPLOY_VERIFY_*` |
+| `procesar-cola.yml` | Lee y publica los archivos en cola con el Worker corriendo en el runner (`docs/plan-gratuito-cloudflare.md`) | Aviso del Worker al subir + vigilante cada 15 min + cron 6 h + manual | `CLOUDFLARE_*`, `DEPLOY_VERIFY_*`, `OPENAI_API_KEY` (opcional) |
+| `reintentar-subida-diferida.yml` | Reintenta expedientes atascados en «recibido» | Cron 6 h (segunda red) + disparo al diferir + manual | `DEPLOY_VERIFY_*` |
+| `reprocesar-obsoletos.yml` | Relee expedientes con lector antiguo (lotes de 5) | Cron 6 h (segunda red) + manual (simula por defecto) | `DEPLOY_VERIFY_*` |
+| `convertir-mpp.yml` | Project `.mpp` → XML y lectura | Cron 6 h (segunda red) + disparo al subir + manual | `DEPLOY_VERIFY_*` |
+| `convertir-xls.yml` | Excel antiguo `.xls` → `.xlsx` | Cron 6 h (segunda red) + disparo al subir + manual | `DEPLOY_VERIFY_*` |
+| `comprimir-pdf.yml` | Comprime PDF > 15 MB y lee la copia ligera | Cron 6 h (segunda red) + disparo al subir + manual | `DEPLOY_VERIFY_*` |
+| `convertir-dwg.yml` | DWG → vista PNG navegable reingerida | Cron 6 h (segunda red) + manual | `DEPLOY_VERIFY_*` |
 | `reintentar-verificaciones.yml` | Verificaciones/revisiones/PR sin terminar (máx. 3 reintentos) | Cron 3 h + disparo del vigilante + manual | `CLOUDFLARE_*` |
 | `auditoria-nocturna.yml` | Auditoría de producción; si falla, incidencia | Diaria 12:17 UTC + manual | `DEPLOY_VERIFY_*` |
 | `backup-produccion.yml` | Copia de producción y restauración de prueba | Diaria 04:43 UTC + manual | `CLOUDFLARE_*`, `DEPLOY_VERIFY_*` |

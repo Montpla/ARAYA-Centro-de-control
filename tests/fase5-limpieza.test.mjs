@@ -42,7 +42,8 @@ test("todo workflow que queda está documentado en docs/operacion.md", async () 
   const operacion = await leer("docs/operacion.md");
   // 36 workflows antes de la Fase 5, 31 después: si la lista crece, que
   // sea a propósito y documentada.
-  assert.equal(workflows.length, 31);
+  // + procesar-cola.yml: la lectura de archivos pasa a GitHub (23/12/2026).
+  assert.equal(workflows.length, 32);
   for (const workflow of workflows) {
     assert.ok(operacion.includes(`\`${workflow}\``), `${workflow} sin documentar en docs/operacion.md`);
   }

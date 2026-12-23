@@ -28,7 +28,7 @@ test("una subida a medias pide el reintento, pasada su gracia", () => {
   // Una extracción en curso sólo se reclama cuando vence su plazo.
   assert.deepEqual(ids([archivo({ processingStage: "extraccion_en_curso", updatedAt: haceMin(3), verified: false })]), []);
   const [barrido] = pendingSweeps([archivo({ processingStage: "extraccion_en_curso", updatedAt: haceMin(9), verified: false })], AHORA);
-  assert.deepEqual([barrido.workflow, barrido.inputs, barrido.count], ["reintentar-subida-diferida.yml", {}, 1]);
+  assert.deepEqual([barrido.workflow, barrido.inputs, barrido.count], ["procesar-cola.yml", {}, 1]);
 });
 
 test("un .mpp, un .xls o un PDF grande sin su derivado piden su conversión", () => {
@@ -91,6 +91,7 @@ test("el Worker ejecuta el vigilante cada 15 minutos sólo en producción", asyn
   assert.match(ejecucion, /WATCHDOG_RUN_KEY = "vigilante-cloudflare:latido"/);
   assert.doesNotMatch(ejecucion, /originalName\b(?! AS|,)/);
   // Cada barrido que pide el vigilante existe y admite sus entradas.
+  assert.match(await leer(".github/workflows/procesar-cola.yml"), /workflow_dispatch: \{\}/);
   for (const [workflow, entrada] of [["reintentar-subida-diferida.yml", "fileId"], ["convertir-mpp.yml", "aplicar"], ["convertir-xls.yml", "aplicar"], ["comprimir-pdf.yml", "aplicar"], ["reintentar-verificaciones.yml", "aplicar"]]) {
     const contenido = await leer(`.github/workflows/${workflow}`);
     assert.match(contenido, /workflow_dispatch:/, workflow);

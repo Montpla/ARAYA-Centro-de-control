@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hasFixedPdfReader } from "../lib/fixed-pdf-readers.ts";
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 const FILE_ID = String(process.env.FILE_ID ?? "").trim();
 // Con un FILE_ID exacto el filtro por nombre no se aplica: GitHub rellena el

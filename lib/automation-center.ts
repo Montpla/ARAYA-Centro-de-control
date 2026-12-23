@@ -402,6 +402,15 @@ export async function resolveAutomationIncident(id: number, actor: AuthorizedUse
   }).where(eq(automationIncidents.id, id));
 }
 
+/** Sólo si la persona ya completó la guía de bienvenida: una consulta. */
+export async function getOnboardingState(userEmail: string) {
+  const [row] = await getDb().select({
+    onboardingStep: userAutomationPreferences.onboardingStep,
+    onboardingCompletedAt: userAutomationPreferences.onboardingCompletedAt,
+  }).from(userAutomationPreferences).where(eq(userAutomationPreferences.userEmail, userEmail)).limit(1);
+  return row ?? { onboardingStep: 0, onboardingCompletedAt: "" };
+}
+
 export async function getAutomationCenterSnapshot(user: AuthorizedUser) {
   const db = getDb();
   const [runs, incidents, periods, preferenceRows] = await Promise.all([
