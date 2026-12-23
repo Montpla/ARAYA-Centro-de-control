@@ -8,7 +8,7 @@ on:
   schedule:
     # GitHub ejecuta los cron en UTC. Cada cuarto de hora busca únicamente MPP
     # sin conversión; el script es idempotente y limita el lote.
-    - cron: "*/15 * * * *"
+    - cron: "21 */6 * * *"
   workflow_dispatch:
     inputs:
       filtro:
@@ -24,11 +24,18 @@ on:
 
 permissions:
   issues: write
+  actions: write
+  contents: read
 
 jobs:
   convertir:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GITHUB_ACTIONS_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -61,6 +68,8 @@ jobs:
           done
           test -s /tmp/cp.txt
           echo "MPXJ_CP=$(cat /tmp/cp.txt)" >> "$GITHUB_ENV"
+      # El trabajo pesado lo hace el Worker dentro de este runner, no Cloudflare.
+      - uses: ./.github/actions/worker-local
       - name: Convertir y (opcional) subir
         env:
           DEPLOY_VERIFY_EMAIL: ${{ secrets.DEPLOY_VERIFY_EMAIL }}

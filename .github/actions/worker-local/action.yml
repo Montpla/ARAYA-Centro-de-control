@@ -1,0 +1,27 @@
+name: Arrancar el Worker dentro de GitHub
+description: >
+  Arranca el mismo Worker que se despliega en Cloudflare, conectado a la base
+  y al almacén de producción, sin el límite de CPU del plan gratuito. Deja su
+  dirección en PANEL_API_URL. El trabajo que lo use debe definir CLOUDFLARE_*
+  en `env` y tener el código ya descargado (actions/checkout).
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: npm
+    - shell: bash
+      run: npm ci --no-audit --no-fund --prefer-offline > /dev/null
+    # La compilación se reutiliza mientras no cambie el código.
+    - id: compilado
+      uses: actions/cache@v4
+      with:
+        path: dist
+        key: worker-${{ hashFiles('app/**', 'lib/**', 'db/**', 'worker/**', 'proxy.ts', 'vite.config.ts', 'package-lock.json') }}
+    - if: steps.compilado.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm run build > /dev/null
+    - shell: bash
+      run: node scripts/worker-en-github.mjs

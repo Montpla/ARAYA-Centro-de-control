@@ -12,6 +12,7 @@ import {
   salidaAutomatica,
   type EstadoTrabajo,
 } from "./cola-durable";
+import { avisarProcesadoEnGithub, procesadoEnGithub } from "./procesado-github";
 import { registrarError, sanearMotivo } from "./registro-errores";
 
 /**
@@ -99,6 +100,11 @@ export async function encolarProcesado(input: {
   }
   // Aviso a Cloudflare Queues si está declarada. Si el aviso falla, el
   // trabajo sigue en el outbox y lo drena el cron: nunca se pierde.
+  // Con la lectura en GitHub, el aviso va allí en vez de a Queues.
+  if (procesadoEnGithub()) {
+    if (creado) await avisarProcesadoEnGithub(input.fileId);
+    return { jobId, creado };
+  }
   const cola = colaBinding();
   if (cola && creado) {
     await cola.send({ jobId, fileId: input.fileId }).catch((error) =>
@@ -330,7 +336,7 @@ export async function procesarTrabajo(jobId: string): Promise<"completado" | "re
  * recientes.
  */
 export async function drenarColaDurable(maxTrabajos = 20): Promise<number> {
-  if (!colaDurableEncendida()) return 0;
+  if (!colaDurableEncendida() || procesadoEnGithub()) return 0;
   const db = getDb();
   const ahoraIso = new Date().toISOString();
   let procesados = 0;
@@ -387,7 +393,7 @@ export async function drenarColaDurable(maxTrabajos = 20): Promise<number> {
  * pasada para no monopolizar el cron.
  */
 export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<number> {
-  if (!colaDurableEncendida()) return 0;
+  if (!colaDurableEncendida() || procesadoEnGithub()) return 0;
   const db = getDb();
   let encolados = 0;
   let cursor: { updatedAt: string; id: string } | null = null;
@@ -408,7 +414,9 @@ export async function barrerExpedientesAtascados(maxEncolados = 50): Promise<num
         discrepancyCount: uploadedFiles.discrepancyCount,
         autoPublish: uploadedFiles.autoPublish,
         updatedAt: uploadedFiles.updatedAt,
-        retryWorthy: sql<number | null>`json_extract(${uploadedFiles.processingReceiptJson}, '$.retryWorthy')`,
+        // Un expediente recién recibido aún no tiene recibo (''): sin la guarda
+        // json_extract lanza «malformed JSON» y tumba el barrido entero.
+        retryWorthy: sql<number | null>`CASE WHEN json_valid(${uploadedFiles.processingReceiptJson}) THEN json_extract(${uploadedFiles.processingReceiptJson}, '$.retryWorthy') END`,
       })
       .from(uploadedFiles)
       .where(and(
@@ -458,6 +466,12 @@ export async function consumirLoteCola(batch: {
     retry: (opciones?: { delaySeconds?: number }) => void;
   }>;
 }): Promise<void> {
+  if (procesadoEnGithub()) {
+    // Mensajes que quedaran de antes del cambio: el trabajo está en D1.
+    await avisarProcesadoEnGithub();
+    for (const mensaje of batch.messages) mensaje.ack();
+    return;
+  }
   for (const mensaje of batch.messages) {
     const cuerpo = (mensaje.body ?? {}) as { jobId?: string };
     if (!cuerpo.jobId) {

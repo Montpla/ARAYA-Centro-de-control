@@ -6,7 +6,8 @@
 import { readFile } from "node:fs/promises";
 import { listarTodosLosArchivos } from "./listar-archivos.mjs";
 
-const PRODUCTION_URL = process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 const MAX_POR_EJECUCION = Math.max(1, Math.min(10, Number(process.env.MAX_POR_EJECUCION ?? 3) || 3));
 const FILTRO = (process.env.FILTRO ?? "").toLowerCase();

@@ -52,6 +52,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: write
 
 concurrency:
   group: verificar-carga-${{ inputs.file_id }}
@@ -61,6 +62,11 @@ jobs:
   verificar:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GITHUB_ACTIONS_TOKEN: ${{ github.token }}
     outputs:
       veredicto: ${{ steps.verificacion.outputs.veredicto }}
       file_id: ${{ steps.verificacion.outputs.file_id }}
@@ -71,6 +77,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # El trabajo pesado lo hace el Worker dentro de este runner, no Cloudflare.
+      - uses: ./.github/actions/worker-local
       # Lector fijo de PDF (reporte semanal de Seguridad): se saca el texto
       # con pdf.js y el Worker lo relee sin IA, antes de verificar. Si falla,
       # la carga se verifica igualmente con lo que se leyó al subirla.
@@ -102,7 +110,7 @@ jobs:
           FILE_ID: ${{ inputs.file_id }}
           NOTIFICAR: ${{ inputs.notificar }}
           VERIFICACION_MD: ${{ runner.temp }}/verificacion.md
-        run: node scripts/verificar-carga.mjs
+        run: npx tsx scripts/verificar-carga.mjs
       - name: Abrir issue si hay algo que arreglar
         id: issue
         if: ${{ steps.verificacion.outputs.veredicto == 'anomalia' && inputs.notificar != '0' }}
@@ -177,7 +185,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           mkdir -p .verificacion
-          node scripts/verificar-carga.mjs
+          npx tsx scripts/verificar-carga.mjs
           if [ -n "$ENCARGO" ]; then
             printf '\n\n## Encargo\n\n%s\n' "$ENCARGO" >> .verificacion/diagnostico.md
           fi
@@ -232,6 +240,10 @@ jobs:
           # corre como comprobación del propio PR, que es la única que acepta
           # la regla de main. Claude no la recibe.
           AUTOMERGE_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_ACTIONS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git fetch origin main
@@ -316,7 +328,12 @@ jobs:
             break
           done
           if [ "$DESPLEGADO" != "1" ]; then echo "El despliegue no terminó bien"; exit 1; fi
-          FILTRO="" APLICAR=1 node scripts/reprocesar.mjs
+          # La relectura gasta segundos de cálculo: la hace el Worker dentro de
+          # este runner con el código recién desplegado, no Cloudflare.
+          git fetch -q origin main && git checkout -q --detach origin/main
+          npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null
+          GITHUB_ENV="$RUNNER_TEMP/worker-local.env" node scripts/worker-en-github.mjs
+          FILTRO="" APLICAR=1 PANEL_API_URL=http://127.0.0.1:8787 node scripts/reprocesar.mjs
       - name: Avisar del resultado
         if: ${{ always() && steps.token.outputs.hay == '1' }}
         env:
@@ -359,7 +376,7 @@ jobs:
             NOTA="$NOTA Hay un arreglo propuesto en la rama $RAMA pendiente de revisar."
           fi
           sleep 60
-          NOTIFICAR=1 NOTA="$NOTA" node scripts/verificar-carga.mjs || true
+          NOTIFICAR=1 NOTA="$NOTA" npx tsx scripts/verificar-carga.mjs || true
           if [ -n "${ISSUE:-}" ]; then
             gh issue comment "$ISSUE" --body "$NOTA"$'\n\n'"$(cat "$VERIFICACION_MD" 2>/dev/null)"$'\n\n'"Registro: $RUN_URL"
             if [ "$ACCION" = "sin_accion" ] || { [ "$ACCION" = "arreglado" ] && [ "$FUSION" = "success" ]; }; then

@@ -1,0 +1,46 @@
+name: Leer archivos pendientes
+
+# Lee y publica los archivos que esperan en la cola durable (D1), con el mismo
+# Worker de producción corriendo aquí: el plan gratuito de Cloudflare no da
+# tiempo de cálculo para leer un Excel o un PDF. Lo lanza el Worker en cuanto
+# alguien sube un archivo (lib/procesado-github.ts) y, si algo quedó
+# pendiente, el vigilante cada 15 minutos. El cron es la segunda red.
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "41 */6 * * *"
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+# Uno a la vez: el que llega mientras otro trabaja espera y vacía lo nuevo.
+concurrency:
+  group: procesar-cola
+  cancel-in-progress: false
+
+jobs:
+  leer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Opcional: sin esta clave los documentos que necesitan lectura asistida
+      # quedan con el diagnóstico de siempre y no se gasta en IA.
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GITHUB_ACTIONS_TOKEN: ${{ github.token }}
+      DEPLOY_VERIFY_EMAIL: ${{ secrets.DEPLOY_VERIFY_EMAIL }}
+      DEPLOY_VERIFY_PIN: ${{ secrets.DEPLOY_VERIFY_PIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/worker-local
+      - name: Vaciar la cola de lectura
+        run: node scripts/procesar-cola.mjs
+      - name: Avisar si falló
+        if: failure()
+        uses: ./.github/actions/avisar-fallo-cron
+        with:
+          workflow-name: "Leer archivos pendientes"

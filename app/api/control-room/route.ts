@@ -418,7 +418,9 @@ export async function GET(request: Request) {
   const authResult = await requireApiUser();
   if (!authResult.user) return authResult.response;
   const payload = await controlRoomPayload(authResult.user);
-  return conditionalJson(request, payload);
+  // La hora de generación no cuenta como cambio: sin excluirla, cada sondeo
+  // reenviaba los 431 KB enteros aunque nada hubiera cambiado.
+  return conditionalJson(request, payload, { volatile: ["generatedAt"] });
 }
 
 export async function POST(request: Request) {

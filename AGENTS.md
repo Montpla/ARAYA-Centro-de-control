@@ -88,6 +88,12 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
   tras `COLA_DURABLE` (apagado). `docs/operacion.md` es la guía de la pila de
   fases 0-5: inventario de automatización, orden de fusión, encendido y
   reversión; consúltala antes de retirar vigilantes o workflows.
+- `lib/panel-cache.ts`, `lib/panel-cache-run.ts`, `app/pulso-cliente.ts` — **respuestas
+  guardadas y pulso** (plan gratuito de Cloudflare, 10 ms de CPU). Si una ruta guardada lee
+  otra tabla, añade su disparador de versión y su ámbito, o serviría datos viejos.
+- `lib/procesado-github.ts`, `scripts/worker-en-github.mjs`, `procesar-cola.yml` — **la
+  lectura de archivos corre en GitHub** con el mismo Worker. Un script que procese archivos
+  debe usar `PANEL_API_URL`. Guía: `docs/plan-gratuito-cloudflare.md`.
 - `lib/accumulating-series.ts`, `lib/accumulating-sections.ts` — datos que se suman
   (una fila por semana; secciones del mismo nombre) en vez de sustituirse.
 - `lib/monthly-plan.ts` — Curva S; `applyProvisionalActual` estima el avance del mes

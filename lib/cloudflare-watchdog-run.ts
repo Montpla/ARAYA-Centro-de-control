@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { automationRuns } from "../db/schema";
+import { procesadoEnGithub } from "./procesado-github";
 import { dueSweeps, pendingSweeps, type WatchdogFile, type WatchdogSweep } from "./cloudflare-watchdog";
 
 // Ejecución del vigilante de cargas dentro del Worker (ver
@@ -77,8 +78,21 @@ export async function runCloudflareWatchdog(options: { token?: string; fetcher?:
         sweeps = pendingSweeps(
           files.map((file) => ({ ...file, verified: Boolean(file.verified) })),
           now.getTime(),
-          env as unknown as Record<string, unknown>,
+          // Con la lectura en GitHub el Worker ya no vacía la cola: el barrido
+          // «subidas» (procesar-cola.yml) cubre todos los tipos.
+          procesadoEnGithub() ? {} : env as unknown as Record<string, unknown>,
         );
+    if (procesadoEnGithub() && !sweeps.some((sweep) => sweep.id === "subidas")) {
+      // Reintentos con la hora cumplida y lecturas abandonadas a medias.
+      const [vencidos] = await getDb().all<{ total: number }>(sql`
+        SELECT COUNT(*) AS total FROM file_processing_jobs
+        WHERE (status = 'pendiente' AND updated_at <= ${new Date(now.getTime() - 5 * 60_000).toISOString()})
+          OR (status = 'reintentando' AND next_retry_at <= ${iso})
+          OR (status = 'en_curso' AND lease_expires_at <= ${iso})
+      `);
+      const total = Number(vencidos?.total ?? 0);
+      if (total) sweeps.push({ id: "subidas", workflow: "procesar-cola.yml", inputs: {}, count: total, reason: `${total} lectura(s) pendientes en la cola` });
+    }
     due = dueSweeps(sweeps, lastDispatch, now.getTime());
     if (!sweeps.length) {
       summary = "Sin trabajo pendiente.";

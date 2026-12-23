@@ -3,6 +3,7 @@ import {
   closeReportingPeriod,
   ensureCurrentReportingPeriods,
   getAutomationCenterSnapshot,
+  getOnboardingState,
   reconcileReportingPeriods,
   recordBackupRun,
   resolveAutomationIncident,
@@ -19,9 +20,14 @@ function privateJson(payload: unknown, init?: ResponseInit) {
   return response;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireApiUser();
   if (!auth.user) return auth.response;
+  // La guía de bienvenida lo pide al abrir el panel: no necesita recalcular
+  // los periodos ni leer todos los archivos.
+  if (new URL(request.url).searchParams.get("parte") === "bienvenida") {
+    return privateJson({ preferences: await getOnboardingState(auth.user.email) });
+  }
   await ensureCurrentReportingPeriods(auth.user.email);
   await reconcileReportingPeriods();
   return privateJson(await getAutomationCenterSnapshot(auth.user));

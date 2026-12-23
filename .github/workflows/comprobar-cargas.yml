@@ -95,6 +95,44 @@ jobs:
         run: |
           npm ci --no-audit --no-fund >/dev/null
           node scripts/ver-estructura-informe.mjs
+      - name: Uso real de Cloudflare (Worker, D1, R2 y colas)
+        if: ${{ inputs.detalle == 'uso-cloudflare' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DIAS: ${{ inputs.horas == '24' && '8' || inputs.horas }}
+        run: node scripts/ver-uso-cloudflare.mjs
+      - name: Worker local en GitHub contra staging
+        if: ${{ inputs.detalle == 'worker-github-staging' }}
+        env:
+          ENTORNO: staging
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_VERIFY_EMAIL: ${{ secrets.STAGING_VERIFY_EMAIL }}
+          STAGING_VERIFY_PIN: ${{ secrets.STAGING_VERIFY_PIN }}
+        run: |
+          npm ci --no-audit --no-fund >/dev/null
+          npm run build >/dev/null
+          node scripts/worker-en-github.mjs
+          STAGING_URL=http://127.0.0.1:8787 timeout 420 node scripts/probar-staging.mjs || { tail -c 2500 worker-local.log; exit 1; }
+      - name: Respuestas guardadas del panel (staging o producción)
+        if: ${{ inputs.detalle == 'panel-cache' || inputs.detalle == 'panel-cache-staging' }}
+        env:
+          PANEL_URL: ${{ inputs.detalle == 'panel-cache-staging' && 'https://araya-centro-control-staging.grupobricket.workers.dev' || '' }}
+          PANEL_EMAIL: ${{ inputs.detalle == 'panel-cache-staging' && secrets.STAGING_VERIFY_EMAIL || secrets.DEPLOY_VERIFY_EMAIL }}
+          PANEL_PIN: ${{ inputs.detalle == 'panel-cache-staging' && secrets.STAGING_VERIFY_PIN || secrets.DEPLOY_VERIFY_PIN }}
+        run: node scripts/probar-panel-cache.mjs
+      - name: CPU por tipo de petición (un minuto por ruta, sólo lecturas)
+        if: ${{ inputs.detalle == 'cpu-rutas' || inputs.detalle == 'cpu-rutas-staging' }}
+        env:
+          PANEL_URL: ${{ inputs.detalle == 'cpu-rutas-staging' && 'https://araya-centro-control-staging.grupobricket.workers.dev' || '' }}
+          SCRIPT: ${{ inputs.detalle == 'cpu-rutas-staging' && 'araya-centro-control-staging' || '' }}
+          RUTAS: ${{ inputs.plan }}
+          PANEL_EMAIL: ${{ inputs.detalle == 'cpu-rutas-staging' && secrets.STAGING_VERIFY_EMAIL || secrets.DEPLOY_VERIFY_EMAIL }}
+          PANEL_PIN: ${{ inputs.detalle == 'cpu-rutas-staging' && secrets.STAGING_VERIFY_PIN || secrets.DEPLOY_VERIFY_PIN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/medir-cpu-rutas.mjs
       - name: Vigilante de cargas de Cloudflare
         if: ${{ inputs.detalle == 'vigilante' }}
         env:

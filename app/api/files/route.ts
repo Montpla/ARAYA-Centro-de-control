@@ -124,6 +124,7 @@ import { registrarError } from "../../../lib/registro-errores";
 import { readUploadAgentToken, resolveUploadAgentToken } from "../../../lib/upload-agent-auth";
 import { esConversionPesada, tipoEnColaDurable } from "../../../lib/cola-durable";
 import { encolarProcesado } from "../../../lib/cola-durable-run";
+import { procesadoEnGithub } from "../../../lib/procesado-github";
 import { appUsers } from "../../../db/schema";
 import { publicUser } from "../../../lib/access-control";
 import {
@@ -1069,8 +1070,9 @@ export async function POST(request: Request) {
     !backgroundProcessing &&
     !reprocessRequested &&
     !derivedFromFileId &&
-    formData.get("processNow") !== "true" &&
-    source === "dashboard";
+    // Con la lectura en GitHub nada se procesa dentro de esta petición.
+    (formData.get("processNow") !== "true" || procesadoEnGithub()) &&
+    (source === "dashboard" || procesadoEnGithub());
   if (Boolean(derivedFromFileId) !== Boolean(automationKind)) {
     return Response.json({ error: "Una conversión automática debe indicar origen y tipo de automatización." }, { status: 400 });
   }

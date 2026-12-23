@@ -5,7 +5,8 @@
 //
 // Simula por defecto; hay que pedir APLICAR=1 porque toca el panel.
 
-const PRODUCTION_URL = "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const APLICAR = process.env.APLICAR === "1";
 const FILTRO = (process.env.FILTRO ?? "").toLowerCase();
 

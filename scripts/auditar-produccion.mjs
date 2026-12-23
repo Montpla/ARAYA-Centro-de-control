@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-const PRODUCTION_URL = process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
+// PANEL_API_URL: el Worker que corre en GitHub (scripts/worker-en-github.mjs).
+const PRODUCTION_URL = process.env.PANEL_API_URL || process.env.PRODUCTION_URL || "https://araya-centro-control.grupobricket.workers.dev";
 const email = process.env.DEPLOY_VERIFY_EMAIL;
 const pin = process.env.DEPLOY_VERIFY_PIN;
 if (!email || !pin) {

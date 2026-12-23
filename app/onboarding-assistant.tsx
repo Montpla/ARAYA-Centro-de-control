@@ -60,7 +60,7 @@ export function OnboardingAssistant({ role }: { role: string }) {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/automation-center", { credentials: "same-origin", cache: "no-store" })
+    void fetch("/api/automation-center?parte=bienvenida", { credentials: "same-origin", cache: "no-store" })
       .then(async (response) => {
         const payload = await response.json() as { preferences?: OnboardingPreference };
         if (!response.ok || !active || payload.preferences?.onboardingCompletedAt) return;

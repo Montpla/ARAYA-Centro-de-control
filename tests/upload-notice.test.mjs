@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { evaluatePanelCoherence } from "../lib/panel-coherence.ts";
 import { buildUploadNotices } from "../lib/upload-notice.ts";
 
 const ARCHIVO = "Cubicacion_12_Araya_Nov.xlsx";
@@ -65,6 +66,26 @@ test("el resultado de un arreglo automático sí llega, aunque el archivo ya tuv
   assert.equal(despues.body, "Arreglado automáticamente: se corrigió el lector de la carátula.");
   // La misma nota no genera un segundo aviso.
   assert.equal(avisos(ok, { note: "Arreglado automáticamente: se corrigió el lector de la carátula." })[0].subjectId, despues.subjectId);
+});
+
+test("el estado real del 23/12 (mes provisional) no convierte una carga correcta en alarma", () => {
+  // Lo que devolvía la verificación en producción para una cubicación correcta.
+  const checks = evaluatePanelCoherence({
+    cutoff: "2026-11-01",
+    planning: { physicalActual: 39.04, kpiPlan: 54.46, kpiDeviationPoints: -15.42, curveActualAtCutoff: 39.04, curvePlanAtCutoff: 54.46, curveCutoffLabel: "2026-11-01", curveActualProvisional: true,
+      curveSeries: [{ month: "2026-08-01", planned: 35.29, actual: 27.9 }, { month: "2026-09-01", planned: 32.99, actual: 29.38 }] },
+    liveValues: { "projectSnapshot.overallProgress": 32.06, "projectSnapshot.plannedProgress": 39.8, "projectSnapshot.activeBuildingsProgress": 33.5 },
+    buildings: [{ name: "TH-01", progress: 48.34 }],
+  });
+  assert.equal(checks.some((check) => check.severity === "anomalia"), false);
+  const [archivo, falta, ...resto] = avisos({ verdict: "aviso", checks: [ok.checks[0], ...checks], summary: "" });
+  assert.equal(archivo.title, `✔ Integrado: ${ARCHIVO}`);
+  assert.equal(falta.title, "⚠ Falta el Excel de la curva de noviembre");
+  assert.deepEqual(resto, []);
+  // Sin mes provisional, la misma diferencia sí es una anomalía y se avisa.
+  const oficial = evaluatePanelCoherence({ cutoff: "2026-11-01", planning: { curveActualAtCutoff: 39.04, curveCutoffLabel: "2026-11-01" }, liveValues: { "projectSnapshot.overallProgress": 32.06 }, buildings: [] });
+  assert.equal(oficial[0].id, "curva_vs_resumen");
+  assert.equal(avisos({ verdict: "anomalia", checks: oficial, summary: "" })[0].title, `⚠ Revisar carga: ${ARCHIVO}`);
 });
 
 test("la verificación emite los avisos de lib/upload-notice y ya no uno por relectura", async () => {

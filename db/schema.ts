@@ -736,6 +736,15 @@ export const tvDeviceTokens = sqliteTable(
   ],
 );
 
+// Contadores de versión del panel (plan gratuito de Cloudflare). Los suben los
+// disparadores de la migración 0037 con cada escritura que cambia lo que se ve
+// en ese ámbito; lib/panel-cache.ts los lee para saber, con una sola consulta,
+// si una respuesta ya calculada sigue siendo válida. Nadie los escribe a mano.
+export const panelVersions = sqliteTable("panel_versions", {
+  scope: text("scope").primaryKey(),
+  version: integer("version").notNull().default(0),
+});
+
 export const automationRuns = sqliteTable(
   "automation_runs",
   {
