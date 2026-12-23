@@ -28,6 +28,8 @@ const Cookie = `araya_session=${sesion[1]}`;
 const todas = [
   { nombre: "/api/pulso", ruta: "/api/pulso", cabeceras: { Cookie } },
   { nombre: "/api/control-room (copia guardada)", ruta: "/api/control-room", cabeceras: { Cookie } },
+  { nombre: "/api/presence (latido)", ruta: "/api/presence", cabeceras: { Cookie, "Content-Type": "application/json" }, metodo: "POST", cuerpo: JSON.stringify({ sessionId: "session-medicion-cpu-0001", deviceId: "device-medicion", platform: "medicion" }) },
+  { nombre: "/api/automation-center", ruta: "/api/automation-center", cabeceras: { Cookie } },
   { nombre: "sin sesión → /api/live-data (401)", ruta: "/api/live-data", cabeceras: {} },
   { nombre: "/api/push/config", ruta: "/api/push/config", cabeceras: { Cookie } },
   { nombre: "/api/live-data (200)", ruta: "/api/live-data", cabeceras: { Cookie } },
@@ -60,7 +62,7 @@ for (const prueba of pruebas) {
   const estados = new Map();
   let bytes = 0;
   for (let i = 0; i < POR_RUTA && new Date().getUTCSeconds() < 52; i += 1) {
-    const respuesta = await fetch(`${PRODUCTION_URL}${prueba.ruta}`, { headers: cabeceras, redirect: "manual" });
+    const respuesta = await fetch(`${PRODUCTION_URL}${prueba.ruta}`, { method: prueba.metodo ?? "GET", body: prueba.cuerpo, headers: cabeceras, redirect: "manual" });
     bytes = Math.max(bytes, (await respuesta.arrayBuffer()).byteLength);
     estados.set(respuesta.status, (estados.get(respuesta.status) ?? 0) + 1);
   }
