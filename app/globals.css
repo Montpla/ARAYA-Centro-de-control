@@ -2412,6 +2412,102 @@ button {
   transform: translate(-50%, -50%) scale(1.14);
 }
 
+/* Vista 3D aérea (prototipo): el halo tras cada marcador reutiliza el
+   --progress-color de la banda de avance del edificio (la misma escala que
+   el plano 2D); el marcador con el número TH va encima, neutro y legible,
+   y el punto verde con anillo señala los edificios con viviendas
+   disponibles. Todo se dimensiona en cqw del .site-plan-image-wrap, como
+   los hotspots del plano, para que imagen y marcas escalen juntas. */
+.site-plan-image-wrap.aerea3d {
+  width: 100%;
+}
+
+.aerial-building-marker {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+}
+
+.aerial-building-marker:hover,
+.aerial-building-marker:focus-within {
+  z-index: 4;
+}
+
+.aerial-building-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 0;
+  width: 4.6cqw;
+  height: 4.6cqw;
+  border-radius: 50%;
+  background: var(--progress-color, #606762);
+  opacity: 0.45;
+  filter: blur(0.5cqw);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.aerial-building-halo.is-progress-muted {
+  opacity: 0.12;
+  filter: blur(0.5cqw) saturate(0.25);
+}
+
+.aerial-building-trigger {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35cqw;
+  padding: 0.22cqw 0.55cqw;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  color: #ffffff;
+  background: rgba(18, 22, 19, 0.82);
+  box-shadow: 0 1px 4px rgba(10, 12, 10, 0.45);
+  font-size: clamp(6px, 1.02cqw, 11px);
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aerial-building-trigger.is-progress-muted {
+  opacity: 0.35;
+}
+
+.aerial-building-marker.has-available .aerial-building-trigger {
+  box-shadow: 0 0 0 0.22cqw #2f9e44, 0 1px 4px rgba(10, 12, 10, 0.45);
+}
+
+.aerial-available-dot {
+  flex: none;
+  width: 0.72cqw;
+  height: 0.72cqw;
+  min-width: 5px;
+  min-height: 5px;
+  border-radius: 50%;
+  background: #37d67a;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+
+.aerial-building-marker.is-availability-muted {
+  opacity: 0.28;
+  filter: saturate(0.3);
+}
+
+.aerial-building-trigger:focus-visible {
+  outline: 3px solid #141a16;
+  outline-offset: 2px;
+}
+
+.plan-aerial-legend {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .plan-building-hotspot:hover .plan-building-trigger,
 .plan-building-hotspot:hover .plan-building-face {
   filter: brightness(1.08);

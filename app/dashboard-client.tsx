@@ -51,6 +51,7 @@ import {
   masterPlan,
   type MasterPlanFeature,
 } from "../lib/site-plan-layout";
+import { aerialViewCoordinates, aerialViewSize } from "../lib/aerial-view-layout";
 import { computedView } from "../lib/computed-view";
 import { fetchWithEtag } from "../lib/conditional-fetch";
 import { suscribirPulso } from "./pulso-cliente";
@@ -3534,7 +3535,7 @@ function SitePlan({
 }) {
   const [selectedUnit, setSelectedUnit] = useState<{ building: Building; unit: Unit } | null>(null);
   const [planBuilding, setPlanBuilding] = useState<Building | null>(null);
-  const [planMode, setPlanMode] = useState<"visual" | "technical">("visual");
+  const [planMode, setPlanMode] = useState<"visual" | "technical" | "aerea3d">("visual");
   const [selectedUrbanism, setSelectedUrbanism] = useState<UrbanismArea | null>(null);
   const [selectedFeature, setSelectedFeature] = useState<MasterPlanFeature | null>(null);
   const [planLayer, setPlanLayer] = useState<"edificios" | "servicios" | "avance">("edificios");
@@ -3603,6 +3604,13 @@ function SitePlan({
           >
             Plano técnico
           </button>
+          <button
+            className={planMode === "aerea3d" ? "active" : ""}
+            aria-pressed={planMode === "aerea3d"}
+            onClick={() => setPlanMode("aerea3d")}
+          >
+            Vista 3D
+          </button>
         </div>
       </div>
       <div className="plan-data-strip">
@@ -3652,6 +3660,13 @@ function SitePlan({
           Solo disponibles
         </button>
       </div>
+      {planMode === "aerea3d" && (
+        <p className="plan-aerial-legend">
+          Vista 3D: cada edificio lleva detrás un halo con su color de avance de obra
+          (la misma escala del plano) y el punto verde señala los edificios con
+          viviendas disponibles. Toca un número TH para abrir ese edificio.
+        </p>
+      )}
       <p className="plan-disclaimer">
         Geometría contrastada con el nuevo DWG: 77 edificios, 700 plazas representadas
         y 20 equipamientos y espacios identificados. Selecciona una capa para consultar
@@ -3755,24 +3770,35 @@ function SitePlan({
         )}
         <div
           className="site-plan-zoom-stage"
-          style={{ width: `${planZoom}%`, maxWidth: `${Math.round(820 * planZoom / 100)}px` }}
+          style={{
+            width: `${planZoom}%`,
+            maxWidth: `${Math.round((planMode === "aerea3d" ? aerialViewSize.width : 820) * planZoom / 100)}px`,
+          }}
         >
           <div className={`site-plan-image-wrap ${planMode}`}>
             <img
               className="site-plan-image"
-              src={planMode === "visual" ? "/araya-masterplan-20261119-visual.svg" : "/araya-masterplan-20261119-tecnico.svg"}
-              alt={
-                planMode === "visual"
-                  ? "Implantación visual de ARAYA con edificios, apartamentos, viales, estacionamientos y urbanismo"
-                  : "Plano técnico de la implantación general de ARAYA"
+              src={
+                planMode === "aerea3d"
+                  ? "/explorador/vista-aerea-3d.jpg"
+                  : planMode === "visual"
+                    ? "/araya-masterplan-20261119-visual.svg"
+                    : "/araya-masterplan-20261119-tecnico.svg"
               }
-              width={masterPlan.width}
-              height={masterPlan.height}
+              alt={
+                planMode === "aerea3d"
+                  ? "Vista aérea 3D de ARAYA con los 77 edificios del residencial"
+                  : planMode === "visual"
+                    ? "Implantación visual de ARAYA con edificios, apartamentos, viales, estacionamientos y urbanismo"
+                    : "Plano técnico de la implantación general de ARAYA"
+              }
+              width={planMode === "aerea3d" ? aerialViewSize.width : masterPlan.width}
+              height={planMode === "aerea3d" ? aerialViewSize.height : masterPlan.height}
               loading="eager"
               decoding="async"
             />
             <>
-            {planLayer === "edificios" && buildings.map((building) => {
+            {planMode !== "aerea3d" && planLayer === "edificios" && buildings.map((building) => {
               const point =
                 (planMode === "visual"
                   ? visualPlanCoordinates[building.shortName]
@@ -3838,7 +3864,7 @@ function SitePlan({
                 </div>
               );
             })}
-            {planLayer === "avance" && mapUrbanismAreas.map((area) => {
+            {planMode !== "aerea3d" && planLayer === "avance" && mapUrbanismAreas.map((area) => {
               const point =
                 currentUrbanismMapPoints[area.id] ?? area.mapCoordinates?.[planMode];
               if (!point) return null;
@@ -3861,13 +3887,46 @@ function SitePlan({
                 </button>
               );
             })}
-            {planLayer === "servicios" && masterPlan.features.map((feature, index) => (
+            {planMode !== "aerea3d" && planLayer === "servicios" && masterPlan.features.map((feature, index) => (
               <button type="button" key={feature.id} className={`plan-feature-point feature-${feature.category === "Piscinas" ? "water" : "common"} ${feature.x >= 50 ? "label-left" : ""}`}
                 style={{ left: `${feature.x}%`, top: `${feature.y}%` }}
                 title={feature.name} aria-label={`Abrir ${feature.name}`} onClick={() => {
                   setPlanExpanded(false); setPlanBuilding(null); setSelectedUnit(null); setSelectedUrbanism(null); setSelectedFeature(feature);
                 }}><span>{index + 1}</span><small>{feature.name}</small></button>
             ))}
+            {planMode === "aerea3d" && buildings.map((building) => {
+              const point = aerialViewCoordinates[building.shortName];
+              if (!point) return null;
+              const buildingProgressBand = progressBandClass(building.progress);
+              const buildingMuted = planProgressFilter !== "all" && planProgressFilter !== buildingProgressBand;
+              const availableCount = countAvailableUnits(building.units.map((unit) => unit.code));
+              const availabilityMuted = onlyAvailable && availableCount === 0;
+              return (
+                <div
+                  key={building.id}
+                  className={`aerial-building-marker ${buildingProgressBand}${availableCount > 0 ? " has-available" : ""}${availabilityMuted ? " is-availability-muted" : ""}`}
+                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                >
+                  <span className={`aerial-building-halo${buildingMuted ? " is-progress-muted" : ""}`} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`aerial-building-trigger${buildingMuted ? " is-progress-muted" : ""}`}
+                    title={`Abrir TH-${building.shortName.padStart(2, "0")} · ${number.format(building.progress)}%${availableCount > 0 ? ` · ${availableCount} disponible${availableCount === 1 ? "" : "s"}` : ""}`}
+                    aria-label={`Abrir TH-${building.shortName.padStart(2, "0")}`}
+                    onClick={() => {
+                      setPlanExpanded(false);
+                      setSelectedUnit(null);
+                      setSelectedUrbanism(null);
+                      setSelectedFeature(null);
+                      setPlanBuilding(building);
+                    }}
+                  >
+                    TH-{building.shortName.padStart(2, "0")}
+                    {availableCount > 0 && <i className="aerial-available-dot" aria-hidden="true" />}
+                  </button>
+                </div>
+              );
+            })}
             </>
           </div>
         </div>
