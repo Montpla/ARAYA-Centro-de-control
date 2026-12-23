@@ -95,6 +95,13 @@ jobs:
         run: |
           npm ci --no-audit --no-fund >/dev/null
           node scripts/ver-estructura-informe.mjs
+      - name: Uso real de Cloudflare (Worker, D1, R2 y colas)
+        if: ${{ inputs.detalle == 'uso-cloudflare' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DIAS: ${{ inputs.horas == '24' && '8' || inputs.horas }}
+        run: node scripts/ver-uso-cloudflare.mjs
       - name: Vigilante de cargas de Cloudflare
         if: ${{ inputs.detalle == 'vigilante' }}
         env:
