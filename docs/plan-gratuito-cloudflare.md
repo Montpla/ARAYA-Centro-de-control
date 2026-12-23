@@ -36,6 +36,9 @@ pendientes para el Worker publicado.
 
 ## Orden de puesta en marcha
 
+Los pasos 1 y 2 se hicieron el 23/12/2026; las medidas y lo pendiente están al
+principio de `HANDOFF.md`.
+
 1. Migración `0037` con `migrate-d1.yml` (aditiva). Sin ella el panel sigue
    funcionando como antes, sin ahorro.
 2. Fusionar y desplegar.
