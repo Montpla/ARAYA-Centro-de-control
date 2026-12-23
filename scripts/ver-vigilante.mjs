@@ -23,7 +23,7 @@ if (!respuesta.ok) {
 }
 const { runs = [] } = await respuesta.json();
 const vigilante = runs.find((run) => run.kind === "vigilante_cloudflare");
-console.log("=== Vigilante de cargas (Cloudflare, cada 15 minutos) ===");
+console.log("=== Vigilante de cargas (Cloudflare, cada hora) ===");
 if (!vigilante) {
   console.log("Aún no hay ninguna pasada registrada.");
   process.exit(0);
@@ -44,7 +44,7 @@ for (const pasada of metricas.history ?? []) {
   const pedidos = (pasada.results ?? []).map((r) => `${r.sweep}×${r.count} ${r.ok ? "✔" : `✖ HTTP ${r.status}`}`).join(", ");
   console.log(`  ${pasada.at} · ${pasada.status} · ${pedidos || "sin pedir"}`);
 }
-if (minutos > 45) {
-  console.log("⚠ Lleva más de 45 minutos sin pasar: revisar la tarea programada del Worker.");
+if (minutos > 130) {
+  console.log("⚠ Se ha saltado al menos una pasada: revisar la tarea programada del Worker.");
   process.exitCode = 1;
 }

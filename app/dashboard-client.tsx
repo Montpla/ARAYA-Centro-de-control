@@ -9803,7 +9803,7 @@ function UploadModal({
             {deferredConversionExtension === "mpp" ? (
               <>
                 <p>
-                  La conversión a <b>XML de Project</b> se comprueba cada 15 minutos. Cuando termine, actualizará
+                  La conversión a <b>XML de Project</b> empieza al subirlo y suele tardar unos 15 minutos. Al terminar, actualizará
                   las tareas, el cronograma, los edificios y la fecha prevista que superen el contrato de datos.
                 </p>
                 <p>

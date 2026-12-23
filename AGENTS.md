@@ -79,8 +79,10 @@ deben conservarse al interpretar, mostrar o actualizar un avance.
   del texto en GitHub Actions (`verificar-carga.yml`) y el Worker lo relee con ellas; se
   autocomprueba contra los totales del propio reporte. Una relectura nunca vuelve a la IA.
 - `lib/cloudflare-watchdog.ts`, `lib/cloudflare-watchdog-run.ts`, `worker/index.ts` —
-  **vigilante de cargas**: tarea programada de Cloudflare cada 15 minutos que pide a GitHub
+  **vigilante de cargas**: tarea programada de Cloudflare cada hora que pide a GitHub
   los barridos de seguridad cuando hay algo atascado, sin depender de sus cron.
+  Si no hay nada, `lib/vigilante-rapido.ts` lo resuelve con una sola consulta: sus
+  criterios deben ser siempre más amplios que los de `pendingSweeps`.
   Desde la Fase 5, con la cola durable encendida para un tipo deja de pedir el
   barrido «subidas» para ese tipo (el rescate es del outbox).
 - `lib/cola-durable.ts`, `lib/cola-durable-run.ts` — **cola durable** (Fase 2):
