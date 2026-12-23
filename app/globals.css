@@ -14835,6 +14835,44 @@ button.financial-detail-row:focus-visible {
   font-style: normal;
   font-weight: 800;
 }
+/* Escritorio: el panel ocupa todo el hueco junto al plano (ancho y alto
+   completo, hasta igualar la altura del plano) y la lista se reparte en
+   dos columnas para verse entera sin scroll interno. Las filas se
+   compactan lo justo para que los 19 edificios con sus 30 viviendas
+   quepan en ese alto. En móvil no cambia nada. */
+@media (min-width: 901px) {
+  .site-plan-layout {
+    align-items: stretch;
+  }
+  .site-plan-layout .plan-available-panel {
+    flex: 0 0 360px;
+    width: 360px;
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .plan-available-groups {
+    columns: 2;
+    column-gap: 18px;
+  }
+  .plan-available-group {
+    break-inside: avoid;
+    margin-top: 10px;
+  }
+  .plan-available-group h5 {
+    margin-bottom: 5px;
+    padding-bottom: 4px;
+  }
+  .site-plan-layout .plan-available-unit {
+    min-height: 32px;
+    margin-top: 4px;
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .site-plan-layout .plan-available-unit strong {
+    font-size: 13px;
+  }
+}
 @media (max-width: 900px) {
   .site-plan-layout {
     flex-direction: column;
