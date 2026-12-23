@@ -31,6 +31,8 @@ const SESSION_SQL = `SELECT u.id AS id, s.expires_at AS expiresAt, u.active AS a
   FROM user_sessions s INNER JOIN app_users u ON u.id = s.user_id WHERE s.token_hash = ?1 LIMIT 1`;
 const SCREEN_SQL = `SELECT id AS id, expires_at AS expiresAt, 1 AS active, revoked_at AS deletedAt, ${VERSIONS} AS versions
   FROM tv_device_tokens WHERE token_hash = ?1 LIMIT 1`;
+// Cabeceras de la respuesta original que se repiten al servir la copia.
+const KEPT_HEADERS = new Set(["content-type", "link", "vary", "referrer-policy", "x-content-type-options", "x-frame-options", "content-security-policy", "permissions-policy", "x-robots-tag"]);
 type Owner = { id: number; expiresAt: string; active: number; deletedAt: string; versions: string | null };
 
 async function sha256Hex(text: string) {
@@ -69,7 +71,7 @@ export async function servePanelCache(
   if (env.CACHE_PANEL !== "1" || request.method !== "GET") return null;
   const url = new URL(request.url);
   const pulse = url.pathname === "/api/pulso";
-  const route = pulse ? null : panelCacheRoute(request.method, url);
+  const route = pulse ? null : panelCacheRoute(request.method, url, request.headers);
   if (!pulse && !route) return null;
 
   let owner: Owner | null = null;
@@ -103,7 +105,7 @@ export async function servePanelCache(
     const stored = await env.FILES.get(key);
     if (stored && stored.customMetadata?.sello === stamp) {
       return new Response(stored.body, {
-        headers: { ...privateHeaders(etag, "guardada"), "Content-Type": "application/json" },
+        headers: { ...JSON.parse(stored.customMetadata.cabeceras ?? "{}"), ...privateHeaders(etag, "guardada") },
       });
     }
     await stored?.body.cancel();
@@ -117,12 +119,19 @@ export async function servePanelCache(
   const response = await next(new Request(request, { headers }));
   // Sólo se guarda una respuesta correcta y completa: las de emergencia (base
   // de datos caída) no llevan ETag.
-  if (response.status !== 200 || !response.headers.get("ETag") || response.headers.has("Set-Cookie")) return response;
+  const complete = route.html
+    ? Boolean(response.headers.get("Content-Type")?.includes("text/html"))
+    : Boolean(response.headers.get("ETag"));
+  if (response.status !== 200 || !complete || response.headers.has("Set-Cookie")) return response;
   const body = await response.arrayBuffer();
-  ctx.waitUntil(env.FILES.put(key, body, {
-    httpMetadata: { contentType: "application/json" },
-    customMetadata: { sello: stamp },
-  }).catch(() => undefined));
+  const kept = JSON.stringify(Object.fromEntries([...response.headers].filter(([name]) => KEPT_HEADERS.has(name.toLowerCase()))));
+  // R2 admite 8 KB de metadatos: si no caben, se sirve sin guardar.
+  if (kept.length < 6_000) {
+    ctx.waitUntil(env.FILES.put(key, body, {
+      httpMetadata: { contentType: response.headers.get("Content-Type") ?? "application/json" },
+      customMetadata: { sello: stamp, cabeceras: kept },
+    }).catch(() => undefined));
+  }
   const fresh = new Headers(response.headers);
   for (const [name, value] of Object.entries(privateHeaders(etag, "calculada"))) fresh.set(name, value);
   return new Response(body, { status: 200, headers: fresh });

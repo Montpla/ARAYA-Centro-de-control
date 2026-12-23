@@ -23,12 +23,18 @@ export type PanelCacheRoute = {
   // y /api/notifications aprovecha la petición para reintentar envíos.
   bucketMs: number;
   auth: "sesion" | "pantalla";
+  // Página HTML en vez de JSON: no lleva ETag propio y sólo se guarda la
+  // navegación normal, no las peticiones internas del enrutador.
+  html?: boolean;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 
 const ROUTES: Record<string, PanelCacheRoute> = {
+  // La página incrusta 482 KB de datos base que sólo cambian con el código
+  // desplegado y los permisos de la persona: montarla costaba 74 ms por visita.
+  "/": { id: "pagina", scopes: ["usuarios"], bucketMs: DAY_MS, auth: "sesion", html: true },
   "/api/live-data": { id: "live-data", scopes: ["vivo", "archivos", "usuarios"], bucketMs: DAY_MS, auth: "sesion" },
   "/api/control-room": { id: "control-room", scopes: ["vivo", "archivos", "acciones", "ia", "usuarios"], bucketMs: DAY_MS, auth: "sesion" },
   "/api/dashboard": { id: "dashboard", scopes: ["tablero", "usuarios"], bucketMs: DAY_MS, auth: "sesion" },
@@ -39,8 +45,12 @@ const ROUTES: Record<string, PanelCacheRoute> = {
 };
 
 /** Ruta con respuesta guardable, o null. Una consulta no prevista no se guarda. */
-export function panelCacheRoute(method: string, url: URL): PanelCacheRoute | null {
+export function panelCacheRoute(method: string, url: URL, headers?: Headers): PanelCacheRoute | null {
   if (method !== "GET") return null;
+  if (url.pathname === "/") {
+    const navigation = Boolean(headers?.get("Accept")?.includes("text/html")) && !headers?.has("RSC") && !headers?.has("Next-Router-State-Tree");
+    return navigation && !url.search ? ROUTES["/"] : null;
+  }
   // El token de pantalla puede venir en la dirección; no forma parte de la clave.
   if (url.pathname === "/api/tv") {
     return [...url.searchParams.keys()].every((key) => key === "token") ? ROUTES["/api/tv"] : null;

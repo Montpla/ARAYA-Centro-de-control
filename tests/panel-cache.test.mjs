@@ -54,8 +54,8 @@ async function entorno(extra = {}) {
     ultima = request;
     return Response.json({ calculo: llamadas }, { headers: { ETag: `W/"programa-${llamadas}"` } });
   };
-  const pedir = async (ruta, { token = "sesion-una", etag, ahora = AHORA, next = programa, metodo = "GET" } = {}) => {
-    const headers = new Headers(token ? { Cookie: `otra=1; araya_session=${token}` } : {});
+  const pedir = async (ruta, { token = "sesion-una", etag, ahora = AHORA, next = programa, metodo = "GET", cabeceras = {} } = {}) => {
+    const headers = new Headers({ ...cabeceras, ...(token ? { Cookie: `otra=1; araya_session=${token}` } : {}) });
     if (etag) headers.set("If-None-Match", etag);
     const respuesta = await servePanelCache(new Request(`https://panel.test${ruta}`, { headers, method: metodo }), env, ctx, next, ahora);
     await Promise.all(pendientes.splice(0));
@@ -100,8 +100,9 @@ test("cada persona tiene su copia y un cambio de permisos la invalida", async ()
   assert.deepEqual(await otra.json(), { calculo: 2 }, "nunca se sirve la copia de otra persona");
   assert.equal(e.objetos.size, 2);
 
-  // El último acceso se anota a menudo y no cambia lo que se ve.
-  e.db.exec("UPDATE app_users SET last_login_at = '2026-12-23T09:59:00Z' WHERE id = 1");
+  // El último acceso se anota a menudo (lib/access-control.ts reescribe también
+  // el nombre, sin cambiarlo) y no cambia lo que se ve.
+  e.db.exec("UPDATE app_users SET display_name = display_name, last_login_at = '2026-12-23T09:59:00Z' WHERE id = 1");
   assert.equal((await e.pedir("/api/live-data", { etag: una.headers.get("ETag") })).status, 304);
   e.db.exec("UPDATE app_users SET finance_access = 1 WHERE id = 1");
   assert.equal((await e.pedir("/api/live-data", { etag: una.headers.get("ETag") })).status, 200);
@@ -155,6 +156,30 @@ test("sin la migración, sin versión desplegada o apagada, el panel sigue como 
   const apagada = await entorno({ CACHE_PANEL: "0" });
   assert.equal(await apagada.pedir("/api/live-data"), null);
   assert.equal(await apagada.pedir("/api/pulso"), null);
+});
+
+test("la página se monta una vez por persona y despliegue", async () => {
+  const e = await entorno();
+  const Accept = "text/html,application/xhtml+xml";
+  let montajes = 0;
+  const next = async () => new Response(`<html>${montajes += 1}</html>`, { headers: { "Content-Type": "text/html; charset=utf-8", Link: "</a.css>; rel=preload" } });
+  const primera = await e.pedir("/", { cabeceras: { Accept }, next });
+  assert.equal(await primera.text(), "<html>1</html>");
+  // Una publicación de datos no cambia la página: llegan por los sondeos.
+  e.db.exec("INSERT INTO live_data_events (source_file_id, source_name, area, status, change_count, actor_email, actor_name) VALUES ('f', 'x.xlsx', 'obra', 'published', 1, 'a', 'a')");
+  const segunda = await e.pedir("/", { cabeceras: { Accept }, next });
+  assert.equal(segunda.headers.get("X-Araya-Cache"), "guardada");
+  assert.equal(segunda.headers.get("Content-Type"), "text/html; charset=utf-8");
+  assert.equal(segunda.headers.get("Link"), "</a.css>; rel=preload");
+  assert.equal(await segunda.text(), "<html>1</html>");
+  // Otra persona, un despliegue nuevo o una petición interna del enrutador no
+  // reciben esa copia; sin sesión, el programa redirige a la entrada.
+  assert.equal(await (await e.pedir("/", { token: "sesion-otra", cabeceras: { Accept }, next })).text(), "<html>2</html>");
+  e.env.CF_VERSION_METADATA = { id: "otra-version" };
+  assert.equal(await (await e.pedir("/", { cabeceras: { Accept }, next })).text(), "<html>3</html>");
+  assert.equal(await e.pedir("/", { cabeceras: { Accept, RSC: "1" }, next }), null);
+  assert.equal(await e.pedir("/?vista=obra", { cabeceras: { Accept }, next }), null);
+  assert.equal(await e.pedir("/", { token: "", cabeceras: { Accept }, next }), null);
 });
 
 test("la pantalla de obra usa su token y deja de servirse al revocarlo", async () => {
