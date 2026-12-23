@@ -928,11 +928,30 @@ textarea:focus-visible,
   font-size: 15px;
 }
 
-/* Las etiquetas espaciales ganan contraste sin alterar coordenadas. */
+/* Las etiquetas espaciales ganan contraste sin alterar coordenadas.
+   Su tamaño va en cqw (unidades del contenedor del plano) con el techo
+   histórico de 9,5 px: en escritorio se ven como siempre y en el móvil
+   encogen con el plano en vez de desbordar su edificio. */
 .plan-building-trigger {
-  font-size: 9.5px;
+  font-size: clamp(5px, 1.16cqw, 9.5px);
   font-weight: 850;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.urbanism-map-point span {
+  font-size: clamp(4px, 0.98cqw, 8px);
+}
+
+.urbanism-map-point strong {
+  font-size: clamp(4px, 1.1cqw, 9px);
+}
+
+.plan-feature-point {
+  font-size: clamp(6px, 1.34cqw, 11px);
+}
+
+.plan-available-unit {
+  min-height: 44px;
 }
 
 .plan-home-statuses button {
