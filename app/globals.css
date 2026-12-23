@@ -14556,6 +14556,17 @@ button.financial-detail-row:focus-visible {
   background: #efe9e0;
 }
 .visual-tour3d figcaption { color: var(--muted); font-size: .78rem; }
+.visual-video { margin: 0; display: grid; gap: 8px; }
+.visual-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #181c22;
+}
+.visual-video figcaption { color: var(--muted); font-size: .78rem; }
 .visual-photos { display: grid; gap: 10px; }
 .visual-floors { display: grid; gap: 6px; justify-items: center; }
 .visual-floor-layer {
@@ -14654,6 +14665,7 @@ button.financial-detail-row:focus-visible {
    Apartamentos no usa estas clases de diálogo y queda como estaba. */
 .unit-inspector .visual-pano-canvas { height: min(60vh, 620px); }
 .unit-inspector .visual-tour3d iframe { height: min(66vh, 700px); }
+.unit-inspector .visual-video video { max-height: min(66vh, 700px); }
 .unit-inspector .visual-plan img {
   width: auto;
   max-width: 100%;

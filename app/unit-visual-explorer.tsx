@@ -430,10 +430,37 @@ function PanoramaViewer({ src, label }: { src: string; label: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// Vídeo de presentación del proyecto: el vuelo por el residencial y el
+// interior de la vivienda tipo, con la locución del dueño. Es el mismo
+// para las tres tipologías. Se monta solo cuando su pestaña está activa
+// (preload="none": no se descarga hasta que el visitante lo abre) y al
+// desmontarse —al cambiar de pestaña— se pausa la reproducción.
+// ---------------------------------------------------------------------------
+
+const PROMO_VIDEO = { src: "/explorador/video-araya.mp4", poster: "/explorador/video-araya-poster.jpg" };
+
+function PromotionalVideo() {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const node = videoRef.current;
+    return () => {
+      node?.pause();
+    };
+  }, []);
+  return (
+    <figure className="visual-video">
+      <video ref={videoRef} src={PROMO_VIDEO.src} poster={PROMO_VIDEO.poster} controls preload="none" playsInline />
+      <figcaption>Vídeo de presentación del proyecto ARAYA: el residencial y el interior de la vivienda tipo.</figcaption>
+    </figure>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Explorador de una vivienda: plano renderizado de su tipología, por
 // estancia el panorama 360° oficial donde lo hay, y foto donde no hay
 // panorama (o como complemento). La planta 2 suma el recorrido 3D
-// completo de la vivienda, incrustado como página propia. Se inserta
+// completo de la vivienda, incrustado como página propia, y todas las
+// tipologías comparten el vídeo de presentación del proyecto. Se inserta
 // como añadido en la ficha de apartamento existente; no sustituye
 // ningún dato de la ficha.
 // ---------------------------------------------------------------------------
@@ -444,27 +471,30 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
   // el estado recuerda a qué vivienda pertenece y se ajusta durante el
   // renderizado si ya no coincide (patrón recomendado por React).
   const instanceKey = `${floor}|${unitCode ?? ""}`;
-  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null; photo: string | null; tour: boolean }>({
+  const [selection, setSelection] = useState<{ forKey: string; planId: string; room: RoomId | null; photo: string | null; tour: boolean; video: boolean }>({
     forKey: instanceKey,
     planId: typology.plans[0].id,
     room: null,
     photo: null,
     tour: false,
+    video: false,
   });
   if (selection.forKey !== instanceKey) {
-    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null, photo: null, tour: false });
+    setSelection({ forKey: instanceKey, planId: typology.plans[0].id, room: null, photo: null, tour: false, video: false });
   }
   const planId = selection.planId;
   const room = selection.room;
   const photo = selection.photo;
   const tour = selection.tour;
+  const video = selection.video;
   const setPlanId = (id: string) => setSelection((current) => ({ ...current, planId: id }));
-  // Recorrido 3D, estancia 360° y foto se excluyen entre sí: al elegir una
-  // vista se limpian las demás, y el plano es la vista cuando no hay
-  // ninguna de las tres.
-  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id, photo: null, tour: false }));
-  const setPhoto = (id: string | null) => setSelection((current) => ({ ...current, photo: id, room: null, tour: false }));
-  const setTour = () => setSelection((current) => ({ ...current, tour: true, room: null, photo: null }));
+  // Recorrido 3D, estancia 360°, foto y vídeo se excluyen entre sí: al
+  // elegir una vista se limpian las demás, y el plano es la vista cuando
+  // no hay ninguna de las cuatro.
+  const setRoom = (id: RoomId | null) => setSelection((current) => ({ ...current, room: id, photo: null, tour: false, video: false }));
+  const setPhoto = (id: string | null) => setSelection((current) => ({ ...current, photo: id, room: null, tour: false, video: false }));
+  const setTour = () => setSelection((current) => ({ ...current, tour: true, room: null, photo: null, video: false }));
+  const setVideo = () => setSelection((current) => ({ ...current, video: true, room: null, photo: null, tour: false }));
 
   const plan = typology.plans.find((item) => item.id === planId) ?? typology.plans[0];
   const activeRoom = ROOMS_360.find((item) => item.id === room) ?? null;
@@ -472,7 +502,8 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
   const activePhoto = photoTabs.find((item) => item.id === photo) ?? null;
   const tour3d = TOUR_3D_BY_FLOOR[floor] ?? null;
   const showingTour = tour && tour3d !== null;
-  const showingPlan = !activeRoom && !activePhoto && !showingTour;
+  const showingVideo = video;
+  const showingPlan = !activeRoom && !activePhoto && !showingTour && !showingVideo;
 
   return (
     <section className="visual-explorer" aria-label="Explorador visual de la vivienda">
@@ -484,7 +515,7 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
         </strong>
         <small>{typology.detail}</small>
       </div>
-      <div className="visual-tabs" role="tablist" aria-label="Plano, recorrido 3D, estancias en 360° y fotos">
+      <div className="visual-tabs" role="tablist" aria-label="Plano, recorrido 3D, vídeo, estancias en 360° y fotos">
         <button type="button" role="tab" aria-selected={showingPlan} className={showingPlan ? "active" : ""} onClick={() => setPhoto(null)}>
           Plano
         </button>
@@ -493,6 +524,9 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
             {tour3d.label}
           </button>
         )}
+        <button type="button" role="tab" aria-selected={showingVideo} className={showingVideo ? "active" : ""} onClick={setVideo}>
+          Vídeo
+        </button>
         {ROOMS_360.map((item) => (
           <button
             key={item.id}
@@ -518,7 +552,9 @@ export function UnitVisualExplorer({ floor, unitCode }: { floor: number; unitCod
           </button>
         ))}
       </div>
-      {showingTour && tour3d ? (
+      {showingVideo ? (
+        <PromotionalVideo />
+      ) : showingTour && tour3d ? (
         <figure className="visual-tour3d">
           <iframe
             src={tour3d.src}
