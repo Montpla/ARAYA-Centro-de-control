@@ -63,6 +63,7 @@ import {
 import type { EtagState } from "../lib/conditional-fetch";
 import { GanttSchedulePanel } from "./gantt-schedule-panel";
 import { BuildingVisualPicker, UnitVisualExplorer } from "./unit-visual-explorer";
+import { AVAILABLE_UNIT_COUNT, countAvailableUnits } from "./unit-availability";
 import { describeSafetySource } from "../lib/safety-source";
 import { canonicalSectionTitle, dedupeDiscoveredSections } from "../lib/ingestion-change-set";
 import {
@@ -3540,6 +3541,11 @@ function SitePlan({
   const [planZoom, setPlanZoom] = useState(100);
   const [planExpanded, setPlanExpanded] = useState(false);
   const [planProgressFilter, setPlanProgressFilter] = useState<ProgressBandId | "all">("all");
+  // Disponibilidad comercial (app/unit-availability.ts): interruptor
+  // «Solo disponibles» del plano; atenúa los edificios sin viviendas
+  // disponibles y, dentro del edificio abierto, las marcas de las que
+  // no lo están.
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
   useEscapeToClose(() => setPlanBuilding(null));
   useEscapeToClose(() => setSelectedUnit(null));
   useEscapeToClose(() => setSelectedUrbanism(null));
@@ -3621,6 +3627,17 @@ function SitePlan({
         ))}
         <span className="plan-legend-static progress-none"><i />Sin datos</span>
         <span className="plan-legend-static is-blocked"><i />Bloqueado · {blockedUnits}</span>
+      </div>
+      <div className="plan-availability" role="group" aria-label="Disponibilidad comercial">
+        <span className="plan-availability-legend"><i />Verde: vivienda disponible · {AVAILABLE_UNIT_COUNT} en la promoción</span>
+        <button
+          type="button"
+          className={onlyAvailable ? "active" : ""}
+          aria-pressed={onlyAvailable}
+          onClick={() => setOnlyAvailable((current) => !current)}
+        >
+          Solo disponibles
+        </button>
       </div>
       <p className="plan-disclaimer">
         Geometría contrastada con el nuevo DWG: 77 edificios, 700 plazas representadas
@@ -3713,10 +3730,16 @@ function SitePlan({
               if (!point) return null;
               const buildingProgressBand = progressBandClass(building.progress);
               const buildingMuted = planProgressFilter !== "all" && planProgressFilter !== buildingProgressBand;
+              // Disponibilidad comercial del edificio: pastilla con el
+              // recuento si tiene viviendas disponibles y, con el
+              // interruptor «Solo disponibles» activo, atenuación del
+              // edificio entero si no tiene ninguna.
+              const availableCount = countAvailableUnits(building.units.map((unit) => unit.code));
+              const availabilityMuted = onlyAvailable && availableCount === 0;
               return (
                 <div
                   key={building.id}
-                  className="plan-building-hotspot"
+                  className={`plan-building-hotspot${availabilityMuted ? " is-availability-muted" : ""}`}
                   style={{ left: `${point.x}%`, top: `${point.y}%` }}
                 >
                   <div className={`plan-building-block ${buildingProgressBand}`}>
@@ -3742,6 +3765,11 @@ function SitePlan({
                       TH-{building.shortName.padStart(2, "0")}
                     </button>
                   </div>
+                  {availableCount > 0 && (
+                    <span className="plan-availability-pill">
+                      {availableCount} {availableCount === 1 ? "disponible" : "disponibles"}
+                    </span>
+                  )}
                   <div className="plan-home-statuses" aria-label={`Apartamentos de TH-${building.shortName.padStart(2, "0")}`}>
                     {building.units.map((unit) => {
                       const unitBand = progressBandClass(unitOverallProgress(unit));
@@ -3829,6 +3857,7 @@ function SitePlan({
           </div>
           <BuildingVisualPicker
             building={planBuilding}
+            onlyAvailable={onlyAvailable}
             onSelectUnit={(unit) => {
               setSelectedUnit({ building: planBuilding, unit });
               setPlanBuilding(null);

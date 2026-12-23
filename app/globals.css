@@ -14682,3 +14682,94 @@ button.financial-detail-row:focus-visible {
   margin-inline: auto;
 }
 .plan-building-picker .visual-plan.compact img { max-height: 48vh; }
+
+/* Disponibilidad comercial (app/unit-availability.ts): el verde marca las
+   viviendas disponibles en el plano y en el explorador visual. Capa
+   añadida; no cambia ningún estilo previo. */
+.visual-unit-marker.is-available {
+  background: #1e7a46;
+}
+.visual-unit-marker.is-available:hover,
+.visual-unit-marker.is-available:focus-visible {
+  background: #176139;
+}
+.visual-unit-marker.is-unavailable { opacity: .62; }
+.visual-unit-marker.is-unavailable.is-dimmed { opacity: .16; }
+.visual-availability-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #1e7a46;
+  color: #fff;
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+.plan-availability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.plan-availability-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 8px;
+}
+.plan-availability-legend i {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 3px;
+  background: #1e7a46;
+}
+.plan-availability button {
+  min-height: 31px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.plan-availability button:hover,
+.plan-availability button:focus-visible {
+  border-color: var(--ink);
+  outline: 0;
+}
+.plan-availability button.active {
+  background: #1e7a46;
+  border-color: #1e7a46;
+  color: #fff;
+}
+.plan-availability-pill {
+  display: block;
+  width: fit-content;
+  margin: 3px auto 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #1e7a46;
+  box-shadow: 0 1px 4px rgba(19, 24, 20, .3);
+  color: #fff;
+  font-size: clamp(6px, .68vw, 8px);
+  font-weight: 800;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.plan-building-hotspot.is-availability-muted {
+  opacity: .18;
+  filter: saturate(.3);
+}
