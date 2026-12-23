@@ -2419,7 +2419,10 @@ button {
    para seguir la orientación del edificio y no pisarse con los vecinos,
    y el punto verde con anillo señala los edificios con viviendas
    disponibles. Todo se dimensiona en cqw del .site-plan-image-wrap, como
-   los hotspots del plano, para que imagen y marcas escalen juntas. */
+   los hotspots del plano, para que imagen y marcas escalen juntas.
+   Además, cada marcador lleva --aerial-scale (aerialViewDepthScale):
+   las etiquetas del fondo se reducen con la profundidad, como los
+   propios tejados en la vista oblicua, para caber sobre su tejado. */
 .site-plan-image-wrap.aerea3d {
   width: 100%;
 }
@@ -2440,8 +2443,8 @@ button {
   left: 50%;
   top: 50%;
   z-index: 0;
-  width: 4.6cqw;
-  height: 4.6cqw;
+  width: calc(4.6cqw * var(--aerial-scale, 1));
+  height: calc(4.6cqw * var(--aerial-scale, 1));
   border-radius: 50%;
   background: var(--progress-color, #606762);
   opacity: 0.45;
@@ -2460,14 +2463,14 @@ button {
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 0.35cqw;
-  padding: 0.22cqw 0.55cqw;
+  gap: calc(0.35cqw * var(--aerial-scale, 1));
+  padding: calc(0.22cqw * var(--aerial-scale, 1)) calc(0.55cqw * var(--aerial-scale, 1));
   border: 1px solid rgba(255, 255, 255, 0.75);
   border-radius: 999px;
   color: #ffffff;
   background: rgba(18, 22, 19, 0.82);
   box-shadow: 0 1px 4px rgba(10, 12, 10, 0.45);
-  font-size: clamp(6px, 1.02cqw, 11px);
+  font-size: calc(clamp(6px, 1.02cqw, 11px) * var(--aerial-scale, 1));
   font-weight: 800;
   line-height: 1.25;
   white-space: nowrap;
@@ -2479,13 +2482,13 @@ button {
 }
 
 .aerial-building-marker.has-available .aerial-building-trigger {
-  box-shadow: 0 0 0 0.22cqw #2f9e44, 0 1px 4px rgba(10, 12, 10, 0.45);
+  box-shadow: 0 0 0 calc(0.22cqw * var(--aerial-scale, 1)) #2f9e44, 0 1px 4px rgba(10, 12, 10, 0.45);
 }
 
 .aerial-available-dot {
   flex: none;
-  width: 0.72cqw;
-  height: 0.72cqw;
+  width: calc(0.72cqw * var(--aerial-scale, 1));
+  height: calc(0.72cqw * var(--aerial-scale, 1));
   min-width: 5px;
   min-height: 5px;
   border-radius: 50%;

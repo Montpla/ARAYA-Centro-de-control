@@ -51,7 +51,7 @@ import {
   masterPlan,
   type MasterPlanFeature,
 } from "../lib/site-plan-layout";
-import { aerialViewAngles, aerialViewCoordinates, aerialViewSize } from "../lib/aerial-view-layout";
+import { aerialViewAngles, aerialViewCoordinates, aerialViewDepthScale, aerialViewSize } from "../lib/aerial-view-layout";
 import { computedView } from "../lib/computed-view";
 import { fetchWithEtag } from "../lib/conditional-fetch";
 import { suscribirPulso } from "./pulso-cliente";
@@ -3905,7 +3905,7 @@ function SitePlan({
                 <div
                   key={building.id}
                   className={`aerial-building-marker ${buildingProgressBand}${availableCount > 0 ? " has-available" : ""}${availabilityMuted ? " is-availability-muted" : ""}`}
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                  style={{ left: `${point.x}%`, top: `${point.y}%`, "--aerial-scale": aerialViewDepthScale(point.y) } as React.CSSProperties}
                 >
                   <span className={`aerial-building-halo${buildingMuted ? " is-progress-muted" : ""}`} aria-hidden="true" />
                   <button
