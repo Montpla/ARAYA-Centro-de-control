@@ -114,3 +114,43 @@ if (colas) {
   const lista = (colas.queueMessageOperationsAdaptiveGroups ?? []).sort((a, b) => a.dimensions.date.localeCompare(b.dimensions.date));
   console.log(lista.map((fila) => `${fila.dimensions.date}=${miles(fila.sum.billableOperations)}`).join(" · ") || "sin operaciones");
 }
+
+// Desglose por tipo de invocación (petición del panel, tarea programada o
+// cola), si la API lo ofrece: dice qué parte del consumo es fija.
+const esquema = await (async () => {
+  try {
+    const respuesta = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: `query { __type(name: "AccountWorkersInvocationsAdaptiveDimensions") { fields { name } } }` }),
+    });
+    return ((await respuesta.json()).data?.__type?.fields ?? []).map((campo) => campo.name);
+  } catch {
+    return [];
+  }
+})();
+console.log(`\n--- Dimensiones disponibles del Worker: ${esquema.join(", ") || "(no se pudo leer el esquema)"} ---`);
+const dimension = ["eventType", "scriptEventType", "handler"].find((nombre) => esquema.includes(nombre));
+if (dimension) {
+  const desglose = await consultar("Worker por tipo", `workersInvocationsAdaptive(limit: 5000, filter: { ${filtro}, scriptName: "${SCRIPT}" }) {
+    sum { requests errors cpuTimeUs }
+    quantiles { cpuTimeP50 cpuTimeP75 cpuTimeP99 }
+    dimensions { ${dimension} }
+  }`);
+  for (const fila of desglose?.workersInvocationsAdaptive ?? []) {
+    console.log(`${fila.dimensions[dimension]} · ${miles(fila.sum.requests)} invocaciones · CPU total ${(fila.sum.cpuTimeUs / 1e6).toFixed(1)} s · P50 ${ms(fila.quantiles.cpuTimeP50)} · P75 ${ms(fila.quantiles.cpuTimeP75)} · P99 ${ms(fila.quantiles.cpuTimeP99)}`);
+  }
+}
+// Reparto del día más reciente por hora: las horas sin nadie en el panel
+// enseñan lo que cuestan sólo las tareas programadas.
+const horas = await consultar("Worker por hora", `workersInvocationsAdaptive(limit: 5000, filter: { datetime_geq: "${new Date(Date.now() - 30 * 3600_000).toISOString()}", scriptName: "${SCRIPT}" }, orderBy: [datetimeHour_ASC]) {
+  sum { requests }
+  quantiles { cpuTimeP50 cpuTimeP99 }
+  dimensions { datetimeHour }
+}`);
+if (horas) {
+  console.log("\n--- Worker por hora (últimas 30 h) ---");
+  for (const fila of horas.workersInvocationsAdaptive ?? []) {
+    console.log(`${String(fila.dimensions.datetimeHour).slice(0, 13)}h · ${miles(fila.sum.requests)} invocaciones · CPU P50 ${ms(fila.quantiles.cpuTimeP50)} · P99 ${ms(fila.quantiles.cpuTimeP99)}`);
+  }
+}
