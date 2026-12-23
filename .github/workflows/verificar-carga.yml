@@ -110,7 +110,7 @@ jobs:
           FILE_ID: ${{ inputs.file_id }}
           NOTIFICAR: ${{ inputs.notificar }}
           VERIFICACION_MD: ${{ runner.temp }}/verificacion.md
-        run: node scripts/verificar-carga.mjs
+        run: npx tsx scripts/verificar-carga.mjs
       - name: Abrir issue si hay algo que arreglar
         id: issue
         if: ${{ steps.verificacion.outputs.veredicto == 'anomalia' && inputs.notificar != '0' }}
@@ -185,7 +185,7 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           mkdir -p .verificacion
-          node scripts/verificar-carga.mjs
+          npx tsx scripts/verificar-carga.mjs
           if [ -n "$ENCARGO" ]; then
             printf '\n\n## Encargo\n\n%s\n' "$ENCARGO" >> .verificacion/diagnostico.md
           fi
@@ -376,7 +376,7 @@ jobs:
             NOTA="$NOTA Hay un arreglo propuesto en la rama $RAMA pendiente de revisar."
           fi
           sleep 60
-          NOTIFICAR=1 NOTA="$NOTA" node scripts/verificar-carga.mjs || true
+          NOTIFICAR=1 NOTA="$NOTA" npx tsx scripts/verificar-carga.mjs || true
           if [ -n "${ISSUE:-}" ]; then
             gh issue comment "$ISSUE" --body "$NOTA"$'\n\n'"$(cat "$VERIFICACION_MD" 2>/dev/null)"$'\n\n'"Registro: $RUN_URL"
             if [ "$ACCION" = "sin_accion" ] || { [ "$ACCION" = "arreglado" ] && [ "$FUSION" = "success" ]; }; then
