@@ -535,7 +535,10 @@ test("all variable dashboard values use a versioned live-data layer with five-se
   assert.match(dashboard, /fetchWithEtag\("\/api\/live-data"/);
   assert.match(dashboard, /applyLiveValuesToTargets/);
   assert.match(dashboard, /const refreshAll = \(\) => \{/);
-  assert.match(dashboard, /window\.setInterval\(refreshAll, 5_000\)/);
+  // El pulso avisa sólo cuando algo cambia (app/pulso-cliente.ts): sin
+  // sondeos pesados cada 5 segundos.
+  assert.match(dashboard, /suscribirPulso\(\["vivo", "archivos", "tablero", "usuarios"\], refreshLiveData/);
+  assert.doesNotMatch(dashboard, /setInterval\([^\n]*, 5_000\)/);
   // La cinta ya no promete «tiempo real»: muestra la antigüedad del
   // último dato por su corte (syncRibbonText en lib/data-freshness).
   assert.match(dashboard, /syncRibbonText\(\{/);
@@ -592,7 +595,7 @@ test("providers open a protected, live invoice ledger with auditable source reco
   assert.match(route, /conditionalJson\(request/);
   assert.match(liveData, /"antonelyPayableInvoiceLines"/);
   assert.match(dashboard, /fetchWithEtag\("\/api\/payables"/);
-  assert.match(dashboard, /window\.setInterval\(\(\) => void refreshPayables\(\), 5_000\)/);
+  assert.match(dashboard, /suscribirPulso\(\["vivo", "archivos", "usuarios"\], refreshPayables\)/);
   assert.match(dashboard, /Proveedores y facturas registradas/);
   assert.match(dashboard, /Abrir proveedor/);
   assert.match(dashboard, /Documento individual pendiente de cargar/);

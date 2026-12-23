@@ -260,6 +260,13 @@
       "when": 1797588097928,
       "tag": "0036_indices_cloudflare_free",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1798015483224,
+      "tag": "0037_versiones_panel",
+      "breakpoints": true
     }
   ]
 }

@@ -39,7 +39,9 @@
       "bucket_name": "araya-centro-control-files"
     }
   ],
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
+    "CACHE_PANEL": "1",
     "COLA_DURABLE": "1",
     "COLA_DURABLE_TIPOS": "",
     "SUBIDA_DIRECTA_R2": "1",

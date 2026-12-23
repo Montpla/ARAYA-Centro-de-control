@@ -7,6 +7,7 @@ import {
   consumirLoteCola,
   drenarColaDurable,
 } from "../lib/cola-durable-run";
+import { servePanelCache, type PanelCacheEnv } from "../lib/panel-cache-run";
 import { registrarError } from "../lib/registro-errores";
 import { limpiarSubidasDirectasCaducadas } from "../lib/subida-directa-run";
 
@@ -47,6 +48,12 @@ const worker = {
         },
       }, allowedWidths);
     }
+
+    // Sondeos del panel: respuesta guardada o «sin cambios» sin despertar al
+    // resto del programa (lib/panel-cache.ts).
+    const cached = await servePanelCache(request, env as unknown as PanelCacheEnv, ctx,
+      (forwarded) => handler.fetch(forwarded, env, ctx));
+    if (cached) return cached;
 
     return handler.fetch(request, env, ctx);
   },
